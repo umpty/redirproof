@@ -44,8 +44,11 @@ type Known struct {
 // Report is a run with all its results.
 type Report struct {
 	Values  address.Values
-	Notes   []string
-	Results []look.Result
+	Version string
+	// Requests is how many requests were sent.
+	Requests int
+	Notes    []string
+	Results  []look.Result
 	// Known are the findings about addresses that are not in the map.
 	Known []Known
 	// Addresses is how many old addresses were looked at, each in one way or more.
@@ -198,8 +201,7 @@ func (r *Report) known(text *strings.Builder, line func(string, int)) {
 	}
 }
 
-// allowed names what --allow let through, also when nothing else is said.
-func (r *Report) allowed(text *strings.Builder) {
+func (r *Report) allowedKinds() map[look.Kind]int {
 	counts := make(map[look.Kind]int)
 
 	for index := range r.Results {
@@ -213,6 +215,13 @@ func (r *Report) allowed(text *strings.Builder) {
 			counts[r.Known[index].Kind]++
 		}
 	}
+
+	return counts
+}
+
+// allowed names what --allow let through, also when nothing else is said.
+func (r *Report) allowed(text *strings.Builder) {
+	counts := r.allowedKinds()
 
 	for _, kind := range look.Allowable() {
 		if counts[kind] > 0 {
@@ -251,10 +260,10 @@ func (r *Report) faults() (faulty, unsettled int) {
 	for index := range r.Results {
 		result := &r.Results[index]
 
-		switch {
-		case slices.ContainsFunc(result.Findings, func(finding look.Finding) bool { return finding.Kind.Certain() }):
+		switch outcome := resultOf(result); {
+		case outcome == Faulty:
 			faulty++
-		case result.Way == nil, len(result.Findings) > 0:
+		case result.Way == nil, outcome == Unsettled:
 			unsettled++
 		}
 	}

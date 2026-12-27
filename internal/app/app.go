@@ -87,6 +87,11 @@ func Check(ctx context.Context, input *command.Input, around *Surroundings) (rep
 
 	follower.Use(client)
 
+	book, err := remember(input, settings, around.Version, follower)
+	if err != nil {
+		return report.Unsettled, err
+	}
+
 	watch := newProgress(around, len(turns), input.Rate)
 	rules := &look.Rules{Redirects: input.Redirects, Values: values, Extras: input.Also}
 	survey := look.NewSurvey(follower, table.Rows)
@@ -103,10 +108,28 @@ func Check(ctx context.Context, input *command.Input, around *Surroundings) (rep
 
 	watch.end()
 
-	said := slices.Concat(notes(table, input, values), survey.Notes(), finder.Notes(), manners(input.Also, skipped))
-	found := &report.Report{Results: results, Addresses: len(table.Rows), Values: values, All: input.All, Quiet: input.Quiet, Notes: said, Known: missing(finder, input, turns)}
+	found := &report.Report{
+		Results: results, Addresses: len(table.Rows), Values: values, All: input.All, Quiet: input.Quiet, Version: around.Version,
+		Requests: client.Asked(), Known: missing(finder, input, turns),
+		Notes: slices.Concat(notes(table, input, values), survey.Notes(), finder.Notes(), manners(input.Also, skipped)),
+	}
 
-	return found.Outcome(), found.Text(around.Output)
+	if book != nil {
+		found.Notes = append(found.Notes, finish(book, input.Resume, results)...)
+	}
+
+	return found.Outcome(), write(found, input, around)
+}
+
+func write(found *report.Report, input *command.Input, around *Surroundings) error {
+	switch {
+	case input.JSON:
+		return found.JSON(around.Output) //nolint:wrapcheck // it says what it was doing
+	case input.CSV:
+		return errors.Join(found.CSV(around.Output), found.Remarks(around.Errors))
+	default:
+		return found.Text(around.Output) //nolint:wrapcheck // it says what it was doing
+	}
 }
 
 func readMap(input *command.Input, around *Surroundings) (*sheet.Sheet, error) {

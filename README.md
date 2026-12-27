@@ -94,6 +94,10 @@ redirproof check map.csv --known sitemap.xml --known access.log --ignore '*.css'
 
 The exit code is 0 when every address was looked at and is right, 1 when something is wrong, 2 for a map or an option that cannot be used, and 3 when nothing is certainly wrong but not everything could be judged.
 
+`--json` prints an object on each line: `address` for every look, `known` for an address that the map forgets, `note` for what was left out or read in another way, and `summary` at the end, with `result` as `ok`, `faulty` or `unsettled`. `--csv` prints a table for a spreadsheet, and the notes on standard error. [docs/output.md](docs/output.md) names every field.
+
+A large map takes a while: 20,000 addresses at five requests a second take a little over two hours. With `--resume run.state` the answers are kept in that file until everything was seen, so the same command goes on after an interruption. Answers older than a day are asked for again.
+
 ### What it does to a server
 
 - Five requests a second for all hosts together, evenly spaced, unless `--rate` says otherwise.

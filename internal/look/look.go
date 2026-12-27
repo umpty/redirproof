@@ -23,16 +23,16 @@ type Asker interface {
 
 // Fact is what is kept of an answer.
 type Fact struct {
-	Failure *ask.Failure
+	Failure *ask.Failure `json:"-"`
 	// Next is where a redirect leads.
-	Next *address.Address
+	Next *address.Address `json:"next,omitempty"`
 	// Broken says why the target of a redirect cannot be used.
-	Broken string
+	Broken string `json:"broken,omitempty"`
 	// Page is what an answer with status 200 holds.
-	Page *page.Page
+	Page *page.Page `json:"page,omitempty"`
 	// Varies are the headers of a visitor that a redirect depends on, as it says itself.
-	Varies []string
-	Status int
+	Varies []string `json:"varies,omitempty"`
+	Status int      `json:"status"`
 }
 
 // Redirects tells whether a browser goes on from here.
@@ -81,6 +81,7 @@ type entry struct {
 
 // Follower follows redirects, and asks for each address only once.
 type Follower struct {
+	keep   func(key string, fact *Fact)
 	asker  Asker
 	inside map[string]bool
 	seen   map[string]*entry
@@ -114,6 +115,17 @@ func sibling(host string) string {
 
 // Use says who sends the requests.
 func (f *Follower) Use(asker Asker) { f.asker = asker }
+
+// Keep gives every answer that says something about a page to the function, with the key that Recall takes.
+func (f *Follower) Keep(keep func(key string, fact *Fact)) { f.keep = keep }
+
+// Recall takes an answer of an earlier run for the answer of now.
+func (f *Follower) Recall(key string, fact *Fact) {
+	done := make(chan struct{})
+	close(done)
+
+	f.seen[key] = &entry{done: done, fact: fact}
+}
 
 // Inside tells whether a host may be asked.
 func (f *Follower) Inside(host string) bool { return f.inside[host] }
@@ -205,9 +217,18 @@ func (f *Follower) Look(ctx context.Context, at *address.Address, as *ask.Visito
 
 	if answer, found.err = f.asker.Get(ctx, at, as); found.err == nil {
 		found.fact = learn(at, answer)
+
+		if f.keep != nil && lasts(key, found.fact) {
+			f.keep(key, found.fact)
+		}
 	}
 
 	return found.fact, found.err
+}
+
+// lasts tells whether an answer is worth keeping for a later run.
+func lasts(key string, fact *Fact) bool {
+	return fact.Failure == nil && !hides(fact.Status) && fact.Status < http.StatusInternalServerError && !strings.Contains(key, nowhere)
 }
 
 func learn(at *address.Address, answer *ask.Answer) *Fact {

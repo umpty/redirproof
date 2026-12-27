@@ -18,6 +18,9 @@ import (
 // mostParts is in how many parts of one host an address that does not exist is tried.
 const mostParts = 50
 
+// nowhere is the start of the name of a page that does not exist.
+const nowhere = "redirproof-no-such-page-"
+
 // Survey finds out how the new hosts answer for a page that does not exist. Only then a page can be trusted to be one.
 type Survey struct {
 	missing map[string][]*page.Page
@@ -84,7 +87,7 @@ func partOf(at *address.Address) string {
 
 // beside makes an address like the given one that certainly does not exist.
 func beside(at *address.Address) address.Address {
-	name := "redirproof-no-such-page-" + strings.ToLower(rand.Text()[:12])
+	name := nowhere + strings.ToLower(rand.Text()[:12])
 
 	if query, asks := at.Query(); asks {
 		last := strings.LastIndexAny(query, "=&") + 1

@@ -1,0 +1,190 @@
+// Package journal keeps the answers of a run in a file, so that an interrupted run can go on.
+package journal
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/umpty/redirproof/internal/look"
+)
+
+const (
+	ownerOnly = 0o600
+	// fresh is how long an answer is believed.
+	fresh = 24 * time.Hour
+)
+
+var (
+	errStrange = errors.New("is no file of an interrupted run, and is left as it is: give another name")
+	errOther   = errors.New("belongs to a run with another version or other options: give the same ones, or remove the file")
+	errBroken  = errors.New("cannot be read: remove the file to begin anew")
+)
+
+type heading struct {
+	Program  string `json:"redirproof"`
+	Settings string `json:"settings"`
+}
+
+type entry struct {
+	Moment time.Time  `json:"moment"`
+	Fact   *look.Fact `json:"fact"`
+	Key    string     `json:"key"`
+}
+
+// Journal is an open file with answers.
+type Journal struct {
+	file   *os.File
+	failed error
+	oldest time.Time
+	name   string
+	lock   sync.Mutex
+	known  int
+}
+
+// Open opens the file, or makes it. Every answer in it that is not too old is given to recall.
+// Answers of another version, or that were made with other settings, are refused.
+func Open(name, version, settings string, now time.Time, recall func(key string, fact *look.Fact)) (*Journal, error) {
+	file, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE, ownerOnly) //nolint:gosec // the user names this file
+	if err != nil {
+		return nil, fmt.Errorf("open: %w", err)
+	}
+
+	journal := &Journal{file: file, name: name}
+
+	if err := journal.read(&heading{version, settings}, now, recall); err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+
+	return journal, nil
+}
+
+func (j *Journal) read(want *heading, now time.Time, recall func(string, *look.Fact)) error {
+	reader := bufio.NewReader(j.file)
+
+	first, err := reader.ReadBytes('\n')
+	if errors.Is(err, io.EOF) && len(first) == 0 {
+		return j.write(want)
+	}
+
+	if err := j.belongs(first, want); err != nil {
+		return err
+	}
+
+	whole := int64(len(first))
+
+	for {
+		line, err := reader.ReadBytes('\n')
+		if errors.Is(err, io.EOF) {
+			return j.cut(whole)
+		}
+
+		if err != nil {
+			return fmt.Errorf("read: %w", err)
+		}
+
+		whole += int64(len(line))
+
+		if err := j.take(line, now, recall); err != nil {
+			return err
+		}
+	}
+}
+
+func (j *Journal) belongs(first []byte, want *heading) error {
+	var found heading
+	if !bytes.HasSuffix(first, []byte("\n")) || json.Unmarshal(first, &found) != nil || found.Program == "" {
+		return fmt.Errorf("%s %w", j.name, errStrange)
+	}
+
+	if found != *want {
+		return fmt.Errorf("%s %w", j.name, errOther)
+	}
+
+	return nil
+}
+
+// take reads one answer, and passes over one that is too old.
+func (j *Journal) take(line []byte, now time.Time, recall func(string, *look.Fact)) error {
+	var one entry
+	if json.Unmarshal(line, &one) != nil || one.Fact == nil || one.Key == "" {
+		return fmt.Errorf("%s %w", j.name, errBroken)
+	}
+
+	if age := now.Sub(one.Moment); age < 0 || age > fresh {
+		return nil
+	}
+
+	if j.oldest.IsZero() || one.Moment.Before(j.oldest) {
+		j.oldest = one.Moment
+	}
+
+	j.known++
+
+	recall(one.Key, one.Fact)
+
+	return nil
+}
+
+// cut takes away the last line when the program was killed while it wrote that.
+func (j *Journal) cut(whole int64) error {
+	if err := j.file.Truncate(whole); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+
+	if _, err := j.file.Seek(whole, io.SeekStart); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+
+	return nil
+}
+
+func (j *Journal) write(line any) error {
+	text, err := json.Marshal(line)
+	if err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+
+	if _, err := j.file.Write(append(bytes.TrimSpace(text), '\n')); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+
+	return nil
+}
+
+// Keep writes an answer down.
+func (j *Journal) Keep(key string, fact *look.Fact) {
+	j.lock.Lock()
+	defer j.lock.Unlock()
+
+	if j.failed == nil {
+		j.failed = j.write(&entry{time.Now().UTC(), fact, key})
+	}
+}
+
+// Known says how many answers come from an earlier run, and since when.
+func (j *Journal) Known() (count int, oldest time.Time) { return j.known, j.oldest }
+
+// Close ends the journal, and leaves the file for the next run.
+func (j *Journal) Close() error {
+	if err := errors.Join(j.failed, j.file.Close()); err != nil {
+		return fmt.Errorf("%s: %w", j.name, err)
+	}
+
+	return nil
+}
+
+// Remove ends the journal of a run that saw everything.
+func (j *Journal) Remove() error {
+	if err := errors.Join(j.file.Close(), os.Remove(j.name)); err != nil {
+		return fmt.Errorf("remove %s: %w", j.name, err)
+	}
+
+	return nil
+}

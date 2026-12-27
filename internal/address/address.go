@@ -42,7 +42,7 @@ var (
 )
 
 // Address is the address of a page. Two of them name the same page when their Key is equal.
-type Address struct {
+type Address struct { //nolint:recvcheck // only what writes it as text takes a value
 	scheme   string
 	host     string
 	port     string
@@ -517,6 +517,27 @@ func (a *Address) Slash() (Address, bool) {
 	}
 
 	return other, other.path != ""
+}
+
+// MarshalText writes the address with its fragment.
+func (a Address) MarshalText() ([]byte, error) { //nolint:gocritic // with a pointer an address in a list is not written
+	if a.fragment == "" {
+		return []byte(a.Written()), nil
+	}
+
+	return []byte(a.Written() + "#" + a.fragment), nil
+}
+
+// UnmarshalText reads what MarshalText wrote.
+func (a *Address) UnmarshalText(text []byte) error {
+	parsed, err := Parse(string(text))
+	if err != nil {
+		return err
+	}
+
+	*a = parsed
+
+	return nil
 }
 
 // Values are the values of queries that may be shown, because the user wrote them down.

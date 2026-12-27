@@ -19,7 +19,7 @@ func TestReadsACheck(t *testing.T) {
 
 	input, err := command.Parse(strings.Fields("check --old=https://old.example --connect a.example=127.0.0.1 " +
 		"--connect b.example=127.0.0.1:81 --host C.example --redirects 2 --rate 0.5 --parallel 8 --timeout 5s --max-wait 1h --agent me " +
-		"--ca ca.pem --login l --also crawler --also language=nl --also crawler --allow noindex -a -q -v --show-values -- -map.csv"))
+		"--ca ca.pem --login l --also crawler --also language=nl --also crawler --known k --ignore *.css --resume r --allow noindex -a -q -v --show-values -- -map.csv"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestReadsACheck(t *testing.T) {
 
 	want := &command.Input{
 		Command: command.Check, Argument: "-map.csv", Hosts: []string{"c.example"}, Redirects: 2, Rate: 0.5, Parallel: 8,
-		Timeout: 5 * time.Second, MaxWait: time.Hour, Allow: []look.Kind{look.NoIndex}, Agent: "me", CA: "ca.pem", Login: "l", Also: []look.Extra{look.Crawler, look.Language + "nl"}, All: true, Quiet: true, Verbose: true, ShowValues: true,
+		Timeout: 5 * time.Second, MaxWait: time.Hour, Allow: []look.Kind{look.NoIndex}, Agent: "me", CA: "ca.pem", Login: "l", Known: []string{"k"}, Ignore: []string{"*.css"}, Resume: "r", Also: []look.Extra{look.Crawler, look.Language + "nl"}, All: true, Quiet: true, Verbose: true, ShowValues: true,
 	}
 	if !reflect.DeepEqual(input, want) {
 		t.Errorf("input = %+v, want %+v", input, want)
@@ -77,6 +77,8 @@ func TestExplainsWrongUsage(t *testing.T) {
 		{"check a --also robot", "is none of the ways to look: scheme, www"},
 		{"check a --also language=", "is no language"},
 		{"check a --also language=n\u00e4", "is no language"},
+		{"check a --json --csv", "cannot be used together"},
+		{"check a --json --quiet", "cannot be used together"},
 		{"man --all", "--all does not belong to this command"},
 		{"completions", "give bash, zsh or fish"},
 		{"completions csh", "give bash, zsh or fish"},
@@ -118,7 +120,7 @@ func TestDescribesEveryOptionEverywhere(t *testing.T) {
 	help := command.Describe(command.Check)
 
 	for _, name := range []string{
-		"old", "new", "connect", "ca", "host", "redirects", "rate", "allow", "also", "login", "parallel", "timeout", "max-wait", "agent", "all", "show-values", "quiet", "verbose",
+		"old", "new", "connect", "ca", "host", "redirects", "rate", "allow", "also", "login", "known", "ignore", "resume", "json", "csv", "parallel", "timeout", "max-wait", "agent", "all", "show-values", "quiet", "verbose",
 	} {
 		if !strings.Contains(help, "--"+name) {
 			t.Errorf("the help has no --%s", name)

@@ -4,6 +4,9 @@ package page
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"path"
@@ -21,37 +24,55 @@ import (
 // longestTitle is how much of a title or a headline is kept.
 const longestTitle = 200
 
+var errSum = errors.New("a sum has another length")
+
 // Sum tells texts apart without keeping them.
 type Sum [sha256.Size]byte
+
+// MarshalText writes the sum in hexadecimal digits.
+func (s Sum) MarshalText() ([]byte, error) { return hex.AppendEncode(nil, s[:]), nil }
+
+// UnmarshalText reads what MarshalText wrote.
+func (s *Sum) UnmarshalText(text []byte) error {
+	if hex.DecodedLen(len(text)) != len(s) {
+		return errSum
+	}
+
+	if _, err := hex.Decode(s[:], text); err != nil {
+		return fmt.Errorf("read a sum: %w", err)
+	}
+
+	return nil
+}
 
 // Page is what is kept of a page.
 type Page struct {
 	// Refresh is where the page sends its visitors by itself, when that is another address.
-	Refresh *address.Address
+	Refresh *address.Address `json:"refresh,omitzero"`
 	// Title is what stands in the bar of a browser.
-	Title string
+	Title string `json:"title,omitzero"`
 	// Headline is the first heading.
-	Headline string
+	Headline string `json:"headline,omitzero"`
 	// NoIndex says where search engines are told to leave the page out.
-	NoIndex string
+	NoIndex string `json:"noindex,omitzero"`
 	// Error is the title or the headline that says there is no such page.
-	Error string
+	Error string `json:"error,omitzero"`
 	// Block is the title or the header that says that a robot was stopped, or that the site is closed.
-	Block string
+	Block string `json:"block,omitzero"`
 	// Canonical are the addresses that the page calls the original, when they are not its own.
-	Canonical []address.Address
+	Canonical []address.Address `json:"canonical,omitzero"`
 	// Text is the sum of all that can be read.
-	Text Sum
+	Text Sum `json:"text,omitzero"`
 	// Shape is the sum of the text without what may differ on an error page: numbers, and words of the address.
-	Shape Sum
+	Shape Sum `json:"shape,omitzero"`
 	// Empty tells that there is nothing to see without JavaScript.
-	Empty bool
+	Empty bool `json:"empty,omitzero"`
 	// Unlike tells that this is a page where the address promises a file.
-	Unlike bool
+	Unlike bool `json:"unlike,omitzero"`
 	// Cut tells that not all of the page could be read.
-	Cut bool
+	Cut bool `json:"cut,omitzero"`
 	// HTML tells that this is a web page and no other file.
-	HTML bool
+	HTML bool `json:"html,omitzero"`
 }
 
 // Source is an answer with status 200.

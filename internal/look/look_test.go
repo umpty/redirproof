@@ -19,6 +19,7 @@ const (
 	oldSite = "http://old.example"
 	newSite = "https://new.example"
 	goal    = newSite + "/b"
+	wwwA    = "http://www.old.example/a"
 )
 
 const (
@@ -36,7 +37,7 @@ const (
 // server answers with the status and the Location that stand in the map. What is not there is a page.
 type server map[string]string
 
-func (s server) Get(_ context.Context, to *address.Address) (*ask.Answer, error) {
+func (s server) Get(_ context.Context, to *address.Address, _ *ask.Visitor) (*ask.Answer, error) {
 	said, known := s[to.Written()]
 	if !known {
 		said, known = s["*"]
@@ -81,6 +82,13 @@ func parse(t *testing.T, text string) address.Address {
 	return parsed
 }
 
+// as takes every row once, as it is written.
+func as(rows []sheet.Row) []look.Turn {
+	turns, _ := look.Plan(rows, nil)
+
+	return turns
+}
+
 func judge(t *testing.T, asker look.Asker, from, target string, redirects int) (kinds, texts string) {
 	t.Helper()
 
@@ -99,7 +107,7 @@ func judge(t *testing.T, asker look.Asker, from, target string, redirects int) (
 	follower := look.NewFollower(known, []string{"extra.example"})
 	follower.Use(asker)
 
-	way, err := follower.Follow(t.Context(), &row.Old)
+	way, err := follower.Follow(t.Context(), &row.Old, &ask.Visitor{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +198,7 @@ func TestJudgesTheWay(t *testing.T) {
 		},
 		{
 			name:  "chain over www and https",
-			site:  server{oldSite + "/a": "301 http://www.old.example/a", "http://www.old.example/a": "301 " + goal},
+			site:  server{oldSite + "/a": "301 http://www.old.example/a", wwwA: "301 " + goal},
 			kinds: chain, text: "takes 2 redirects, at most 1 is allowed: http://www.old.example/a, " + goal,
 		},
 		{
@@ -279,10 +287,10 @@ type counter struct {
 	asked  atomic.Int32
 }
 
-func (c *counter) Get(ctx context.Context, to *address.Address) (*ask.Answer, error) {
+func (c *counter) Get(ctx context.Context, to *address.Address, as *ask.Visitor) (*ask.Answer, error) {
 	c.asked.Add(1)
 
-	return c.server.Get(ctx, to)
+	return c.server.Get(ctx, to, as)
 }
 
 func TestAsksForAnAddressOnlyOnceAndKeepsTheOrder(t *testing.T) {
@@ -303,7 +311,7 @@ func TestAsksForAnAddressOnlyOnceAndKeepsTheOrder(t *testing.T) {
 
 	var passed atomic.Int32
 
-	results := look.Walk(t.Context(), follower, rows, &look.Rules{Redirects: 1}, 8, func() { passed.Add(1) })
+	results := look.Walk(t.Context(), follower, as(rows), &look.Rules{Redirects: 1}, 8, func() { passed.Add(1) })
 
 	for index := range results {
 		if results[index].Row.Line != index || results[index].Way == nil || len(results[index].Findings) != 0 {
@@ -320,7 +328,7 @@ var errStopped = errors.New("stopped")
 
 type stopping struct{ cancel context.CancelFunc }
 
-func (s stopping) Get(context.Context, *address.Address) (*ask.Answer, error) {
+func (s stopping) Get(context.Context, *address.Address, *ask.Visitor) (*ask.Answer, error) {
 	s.cancel()
 
 	return nil, errStopped
@@ -340,7 +348,7 @@ func TestLeavesTheRestWhenItIsStopped(t *testing.T) {
 	follower := look.NewFollower([]address.Address{rows[0].Old}, nil)
 	follower.Use(stopping{cancel})
 
-	for index, result := range look.Walk(ctx, follower, rows, &look.Rules{}, 2, func() {}) {
+	for index, result := range look.Walk(ctx, follower, as(rows), &look.Rules{}, 2, func() {}) {
 		if result.Way != nil || result.Row.Line != index {
 			t.Errorf("result %d = %+v, want none", index, result)
 		}

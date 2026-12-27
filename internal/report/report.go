@@ -27,18 +27,46 @@ const (
 	Unsettled
 )
 
+// Known is a finding about an address that is known from elsewhere, and that is not in the map as it is written there.
+type Known struct {
+	look.Finding
+
+	// Address is as it may be printed.
+	Address string
+	// File is where it stands.
+	File string
+	// Count is how many times it stands there.
+	Count int
+	// Allowed tells that the user lets it through.
+	Allowed bool
+}
+
 // Report is a run with all its results.
 type Report struct {
 	Values  address.Values
 	Notes   []string
 	Results []look.Result
-	All     bool
-	Quiet   bool
+	// Known are the findings about addresses that are not in the map.
+	Known []Known
+	// Addresses is how many old addresses were looked at, each in one way or more.
+	Addresses int
+	All       bool
+	Quiet     bool
 }
 
 // Outcome judges the run as a whole.
 func (r *Report) Outcome() Outcome {
 	outcome := Right
+
+	for index := range r.Known {
+		switch known := &r.Known[index]; {
+		case known.Allowed:
+		case known.Kind.Certain():
+			return Faulty
+		default:
+			outcome = Unsettled
+		}
+	}
 
 	for index := range r.Results {
 		result := &r.Results[index]
@@ -135,8 +163,38 @@ func (r *Report) counts(text *strings.Builder) {
 		}
 	}
 
+	r.known(text, line)
+
 	if skipped > 0 {
 		line("not reached", skipped)
+	}
+}
+
+func (r *Report) known(text *strings.Builder, line func(string, int)) {
+	for _, kind := range look.Kinds() {
+		found := []*Known{}
+
+		for index := range r.Known {
+			if one := &r.Known[index]; one.Kind == kind && !one.Allowed {
+				found = append(found, one)
+			}
+		}
+
+		if len(found) == 0 {
+			continue
+		}
+
+		line(string(kind), len(found))
+
+		for index, one := range found {
+			if index == examples && !r.All {
+				text.WriteString("  and " + plain.Number(len(found)-index) + " more, --all prints them\n")
+
+				break
+			}
+
+			text.WriteString("  " + one.Address + " " + one.Text + "\n")
+		}
 	}
 }
 
@@ -147,6 +205,12 @@ func (r *Report) allowed(text *strings.Builder) {
 	for index := range r.Results {
 		for _, finding := range r.Results[index].Allowed {
 			counts[finding.Kind]++
+		}
+	}
+
+	for index := range r.Known {
+		if r.Known[index].Allowed {
+			counts[r.Known[index].Kind]++
 		}
 	}
 
@@ -161,6 +225,10 @@ func (r *Report) explain(result *look.Result) string {
 	var text strings.Builder
 
 	text.WriteString(r.Values.Show(&result.Row.Old))
+
+	if result.As != "" {
+		text.WriteString(" [" + string(result.As) + "]")
+	}
 
 	for index := range result.Findings {
 		finding := &result.Findings[index]
@@ -178,9 +246,8 @@ func (r *Report) explain(result *look.Result) string {
 	return text.String()
 }
 
-func (r *Report) verdict() string {
-	faulty, unsettled := 0, 0
-
+// faults counts the looks that found a fault, and those that could not be judged.
+func (r *Report) faults() (faulty, unsettled int) {
 	for index := range r.Results {
 		result := &r.Results[index]
 
@@ -192,37 +259,69 @@ func (r *Report) verdict() string {
 		}
 	}
 
-	all := plain.Count(len(r.Results), "address", "addresses")
+	return faulty, unsettled
+}
 
-	if faulty == 0 && unsettled == 0 {
-		text := "all " + all + " lead straight to their new one"
-		if len(r.Results) == 1 {
-			text = "the one address leads straight to its new one"
+// forgotten counts the known addresses that are not in the map, and what is not certain about the others.
+func (r *Report) forgotten() (lost, open int) {
+	for index := range r.Known {
+		switch known := &r.Known[index]; {
+		case known.Allowed:
+		case known.Kind.Certain():
+			lost++
+		case known.Kind == look.Unread:
+			open += known.Count
+		default:
+			open++
 		}
-
-		if slices.ContainsFunc(r.Results, func(result look.Result) bool { return len(result.Allowed) > 0 }) {
-			text += ", apart from what --allow lets through"
-		}
-
-		return text
 	}
 
+	return lost, open
+}
+
+func (r *Report) verdict() string {
+	all := plain.Count(r.Addresses, "address", "addresses")
+	if len(r.Results) != r.Addresses {
+		all = plain.Number(len(r.Results)) + " looks at " + all
+	}
+
+	if r.Outcome() == Right {
+		return r.praise(all)
+	}
+
+	faulty, unsettled := r.faults()
+	lost, open := r.forgotten()
 	parts := []string{}
+
 	if faulty > 0 {
-		parts = append(parts, plain.Number(faulty)+" of "+all+" "+are(faulty)+" not right")
+		parts = append(parts, plain.Number(faulty)+" of "+all+" "+plain.Choose(faulty, "is", "are")+" not right")
 	}
 
 	if unsettled > 0 {
 		parts = append(parts, plain.Number(unsettled)+" of "+all+" could not be judged")
 	}
 
+	if lost > 0 {
+		parts = append(parts, plain.Count(lost, "known address is", "known addresses are")+" not in the map")
+	}
+
+	if open > 0 {
+		parts = append(parts, plain.Count(open, "line or spelling", "lines or spellings")+" of known addresses not settled")
+	}
+
 	return strings.Join(parts, ", ")
 }
 
-func are(count int) string {
-	if count == 1 {
-		return "is"
+func (r *Report) praise(all string) string {
+	text := "all " + all + " lead straight to their new one"
+	if len(r.Results) == 1 {
+		text = "the one address leads straight to its new one"
 	}
 
-	return "are"
+	if slices.ContainsFunc(r.Results, func(result look.Result) bool { return len(result.Allowed) > 0 }) ||
+		slices.ContainsFunc(r.Known, func(known Known) bool { return known.Allowed }) {
+		text += ", apart from what --allow lets through"
+	}
+
+	return text
 }

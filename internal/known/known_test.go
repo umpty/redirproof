@@ -1,0 +1,216 @@
+package known_test
+
+import (
+	"bytes"
+	"compress/gzip"
+	"fmt"
+	"reflect"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/umpty/redirproof/internal/address"
+	"github.com/umpty/redirproof/internal/known"
+	"github.com/umpty/redirproof/internal/sheet"
+)
+
+const (
+	empty = "holds no addresses"
+	site  = "https://old.example.com"
+	line  = `192.0.2.7 - jane [10/Oct/2030:13:55:36 +0000] "%s" %s 2326 "https://a.example/?token=s3cret" "Mozilla/5.0 s3cret"` + "\n"
+)
+
+func parse(t *testing.T, text string) address.Address {
+	t.Helper()
+
+	parsed, err := address.Parse(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return parsed
+}
+
+// finder knows a map with /a, /b/ and /c?id=1, that lead to /new.
+func finder(t *testing.T, open bool, ignore ...string) *known.Finder {
+	t.Helper()
+
+	rows := make([]sheet.Row, 0, 3)
+	for _, path := range []string{"/a", "/b/", "/c?id=1"} {
+		rows = append(rows, sheet.Row{Old: parse(t, site+path), Want: sheet.Want{New: parse(t, site+"/new")}})
+	}
+
+	patterns := make([]*regexp.Regexp, 0, len(ignore))
+	for _, text := range ignore {
+		patterns = append(patterns, known.Pattern(text))
+	}
+
+	base := parse(t, site)
+
+	return known.NewFinder(rows, &base, patterns, open)
+}
+
+func lost(finder *known.Finder) []string {
+	entries := finder.Lost()
+	found := make([]string, 0, len(entries))
+
+	for _, entry := range entries {
+		found = append(found, strings.TrimSpace(fmt.Sprint(entry.Count, " ", strings.TrimPrefix(entry.Show, site), " ", strings.Join(entry.Differs, "+"))))
+	}
+
+	return found
+}
+
+func read(t *testing.T, content string) *known.Finder {
+	t.Helper()
+
+	found := finder(t, false, "*.css", "/static/*")
+	if err := found.Read("file", strings.NewReader(content)); err != nil {
+		t.Fatalf("Read(%.80q): %v", content, err)
+	}
+
+	return found
+}
+
+func expect(t *testing.T, found *known.Finder, notes string, want ...string) {
+	t.Helper()
+
+	if got := lost(found); !reflect.DeepEqual(got, append([]string{}, want...)) {
+		t.Errorf("lost = %q, want %q", got, want)
+	}
+
+	if got := strings.Join(found.Notes(), "; "); got != notes {
+		t.Errorf("notes = %q, want %q", got, notes)
+	}
+}
+
+func TestReadsAList(t *testing.T) {
+	t.Parallel()
+
+	found := read(t, "\xef\xbb\xbf"+site+"/a\r\n# old ones\n\n/b/\n/new\n/c?id=1\n/c?id=2\n/d\n/d\nHTTP://old.example.com/a\nhttps://www.old.example.com/b\n/style.css\nnonsense\n/static/x/y")
+	expect(t, found, "file: 11 known addresses, 1 line could not be read, the first is line 13; 2 known addresses were left out by --ignore",
+		"2 /d", "1 /c?id=2", "1 http://old.example.com/a scheme", "1 https://www.old.example.com/b www+slash")
+
+	if found.Unread != 1 {
+		t.Errorf("unread = %d, want 1", found.Unread)
+	}
+}
+
+func TestReadsASitemap(t *testing.T) {
+	t.Parallel()
+
+	content := `<?xml version="1.0" encoding="ISO-8859-1"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+<url><loc> https://old.example.com/a </loc><image:image><image:loc>https://old.example.com/picture.png</image:loc></image:image></url>
+<url><loc>https://old.example.com/` + "\xe9" + `</loc></url><url><loc>https://old.example.com/<![CDATA[x?y=1&z=2]]></loc></url>
+<url><loc>https://old.example.com/x?y=1&amp;z=3</loc></url><url><loc></loc></url></urlset>`
+
+	want := []string{"1 /%C3%A9", "1 /x?y=1&z=2", "1 /x?y=1&z=3"}
+	expect(t, read(t, content), "file: 4 known addresses, 1 line could not be read", want...)
+
+	var packed bytes.Buffer
+
+	writer := gzip.NewWriter(&packed)
+	if _, err := writer.Write([]byte(content)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	expect(t, read(t, packed.String()), "file: 4 known addresses, 1 line could not be read", want...)
+
+	if err := finder(t, false).Read("file", bytes.NewReader(packed.Bytes()[:packed.Len()/2])); err == nil {
+		t.Error("half a file went well")
+	}
+}
+
+func TestReadsAnAccessLog(t *testing.T) {
+	t.Parallel()
+
+	var log strings.Builder
+
+	for _, one := range [][2]string{
+		{"GET /missing HTTP/1.1", "404"},
+		{"GET /a HTTP/1.1", "200"},
+		{"HEAD /d HTTP/2.0", "200"},
+		{"GET /d?token=s3cret HTTP/1.1", "304"},
+		{"GET /c?id=1 HTTP/1.1", "200"},
+		{"GET /a?utm_source=x HTTP/1.1", "200"},
+		{"GET /b HTTP/1.1", "301"},
+		{"POST /login HTTP/1.1", "200"},
+		{`GET /quote\"d HTTP/1.1`, "200"},
+		{`\x16\x03\x01`, "400"},
+		{"garbage", "200"},
+		{"GET /style.css HTTP/1.1", "200"},
+		{"GET /user/jane@example.com HTTP/1.1", "200"},
+		{"GET /reset/s3cret8f2k1mzq7x5tw3 HTTP/1.1", "200"},
+		{"GET /reset/3f2504e0-4f89-11d3-9a0c-0305e82c3301 HTTP/1.1", "200"},
+		{"GET /a-long-title-of-2030-for-a-page HTTP/1.1", "200"},
+		{"GET https://old.example.com/e HTTP/1.1", "200"},
+	} {
+		fmt.Fprintf(&log, line, one[0], one[1])
+	}
+
+	log.WriteString("cut off")
+
+	found := read(t, log.String())
+	expect(t, found, "file: 12 known addresses, left out 2 requests answered with an error, left out 1 request answered with a redirect, "+
+		"left out 1 request with another method than GET, 2 requests with a query that the map does not have counted as the address without it, "+
+		"2 lines could not be read, the first is line 11; 1 known address was left out by --ignore",
+		"2 /d", "2 /reset/***", `1 /quote%5C%22d`, "1 /user/***", "1 /a-long-title-of-2030-for-a-page", "1 /e")
+
+	if text := fmt.Sprintf("%+v", found); strings.Contains(text, "jane") || strings.Contains(text, "s3cret") || strings.Contains(text, "192.0.2.7") {
+		t.Errorf("something about a person was kept: %s", text)
+	}
+
+	shown := finder(t, true)
+	if err := shown.Read("file", strings.NewReader(log.String())); err != nil || !strings.Contains(strings.Join(lost(shown), " "), "jane@example.com") {
+		t.Errorf("lost = %q, %v, want all of it", lost(shown), err)
+	}
+}
+
+func TestRefusesFilesWithoutAddresses(t *testing.T) {
+	t.Parallel()
+
+	for content, want := range map[string]string{
+		"": empty, "\n\n": empty, "nonsense\n": empty,
+		"<sitemapindex><sitemap><loc>https://old.example.com/s.xml</loc></sitemap></sitemapindex>": "index of sitemaps",
+		"<html><body>": "is XML, and no sitemap", "<urlset><url>": "read the sitemap", "<urlset></urlset>": empty,
+		`{"request":{"uri":"/a"}}`: "holds JSON", "\x1f\x8bnonsense": "unpack",
+	} {
+		if err := finder(t, false).Read("file", strings.NewReader(content)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Read(%q) = %v, want %q", content, err, want)
+		}
+	}
+
+	if err := known.NewFinder(nil, nil, nil, false).Read("file", strings.NewReader("/a\n")); err == nil || !strings.Contains(err.Error(), "--old") {
+		t.Errorf("a path without a site: %v", err)
+	}
+}
+
+func TestSurvivesAVeryLongLine(t *testing.T) {
+	t.Parallel()
+
+	expect(t, read(t, site+"/"+strings.Repeat("x", 3<<20)+"\n/d\n"), "file: 1 known address, 1 line could not be read, the first is line 1", "1 /d")
+}
+
+func FuzzRead(f *testing.F) {
+	for _, seed := range []string{"/a\n", fmt.Sprintf(line, "GET /x HTTP/1.1", "200"), "<urlset><url><loc>/a</loc></url></urlset>", "</a>"} {
+		f.Add(seed)
+	}
+
+	f.Fuzz(func(t *testing.T, content string) {
+		found := finder(t, false)
+		if err := found.Read("file", strings.NewReader(content)); err != nil {
+			return
+		}
+
+		for _, entry := range found.Lost() {
+			if entry.Count == 0 || entry.Show == "" || entry.Key == "" {
+				t.Errorf("entry = %+v", entry)
+			}
+		}
+	})
+}

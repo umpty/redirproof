@@ -62,7 +62,7 @@ func get(t *testing.T, client *ask.Client, text string) *ask.Answer {
 		t.Fatal(err)
 	}
 
-	answer, err := client.Get(t.Context(), &to)
+	answer, err := client.Get(t.Context(), &to, &ask.Visitor{})
 	if err != nil {
 		t.Fatalf("Get(%q): %v", text, err)
 	}
@@ -364,7 +364,7 @@ func TestStopsAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if answer, err := open(t, settings(t, site)).Get(ctx, &to); err == nil {
+	if answer, err := open(t, settings(t, site)).Get(ctx, &to, &ask.Visitor{}); err == nil {
 		t.Errorf("answer = %+v, want that it was stopped", answer)
 	}
 }

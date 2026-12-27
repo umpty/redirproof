@@ -78,8 +78,10 @@ type Answer struct {
 
 // Settings are the choices of the user.
 type Settings struct {
-	Roots    *x509.CertPool
-	Log      func(moment time.Time, to *address.Address, result string)
+	Roots *x509.CertPool
+	Log   func(moment time.Time, to *address.Address, result string)
+	// Logins go only to the site that they belong to.
+	Logins   Logins
 	Agent    string
 	Connect  []Connect
 	Rate     float64
@@ -138,7 +140,7 @@ func (c *Client) Asked() int {
 }
 
 // Get asks for one address and does not follow a redirect. The error only says that the run was stopped.
-func (c *Client) Get(ctx context.Context, to *address.Address) (*Answer, error) {
+func (c *Client) Get(ctx context.Context, to *address.Address, as *Visitor) (*Answer, error) {
 	for try := 1; ; try++ {
 		if reason := c.reason(to.Host()); reason != "" {
 			return failed(GaveUp, reason), nil
@@ -148,7 +150,7 @@ func (c *Client) Get(ctx context.Context, to *address.Address) (*Answer, error) 
 			return nil, err
 		}
 
-		answer := c.once(ctx, to)
+		answer := c.once(ctx, to, as)
 		if err := context.Cause(ctx); err != nil {
 			return nil, fmt.Errorf("stopped: %w", err)
 		}
@@ -338,7 +340,7 @@ func (c *Client) forgive(name string) {
 	state.silent, state.refused = 0, 0
 }
 
-func (c *Client) once(ctx context.Context, to *address.Address) *Answer {
+func (c *Client) once(ctx context.Context, to *address.Address, as *Visitor) *Answer {
 	ctx, cancel := context.WithTimeout(ctx, c.settings.Timeout)
 	defer cancel()
 
@@ -347,12 +349,16 @@ func (c *Client) once(ctx context.Context, to *address.Address) *Answer {
 	c.lock.Unlock()
 
 	begin := time.Now()
-	answer := c.exchange(ctx, to)
+	answer := c.exchange(ctx, to, as)
 
 	if c.settings.Log != nil {
 		result := strconv.Itoa(answer.Status)
 		if answer.Failure != nil {
 			result = answer.Failure.Text
+		}
+
+		if as.Name != "" {
+			result += " as " + as.Name
 		}
 
 		c.settings.Log(begin, to, result)
@@ -361,7 +367,7 @@ func (c *Client) once(ctx context.Context, to *address.Address) *Answer {
 	return answer
 }
 
-func (c *Client) exchange(ctx context.Context, to *address.Address) *Answer {
+func (c *Client) exchange(ctx context.Context, to *address.Address, as *Visitor) *Answer {
 	target, err := to.URL()
 	if err != nil {
 		return failed(Silent, err.Error())
@@ -371,12 +377,15 @@ func (c *Client) exchange(ctx context.Context, to *address.Address) *Answer {
 		Method: http.MethodGet, URL: target, Host: to.Authority(), Header: http.Header{},
 		Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
 	}).WithContext(ctx)
-	request.Header.Set("User-Agent", c.settings.Agent)
-	request.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	c.headers(request, to, as)
 
 	response, err := c.transport.RoundTrip(request)
 	if err != nil {
 		return c.explain(err)
+	}
+
+	if as.Jar != nil {
+		as.Jar.SetCookies(target, response.Cookies())
 	}
 
 	answer := &Answer{Status: response.StatusCode, Header: response.Header}

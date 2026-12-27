@@ -69,6 +69,8 @@ var (
 	errRange     = errors.New("is not a whole number in the range")
 	errSite      = errors.New("is not a site such as https://www.example.com")
 	errHost      = errors.New("is not the name of a host")
+	errAlso      = errors.New("is none of the ways to look")
+	errLanguage  = errors.New("is no language")
 	errAllow     = errors.New("is none of the kinds that can be let through")
 	errAgent     = errors.New("may only hold visible ASCII characters")
 	errShell     = errors.New("give bash, zsh or fish")
@@ -82,12 +84,20 @@ type Input struct {
 	Command Name
 	// Argument is the one thing it is about, or nothing.
 	Argument string
+	// Login is a file with names and passwords.
+	Login string
 	// CA is a file with certificates to trust as well.
 	CA string
 	// Agent is the name that servers see.
 	Agent string
 	// Connect says which hosts are somewhere else.
 	Connect []ask.Connect
+	// Known are files with addresses that are known from elsewhere.
+	Known []string
+	// Ignore are patterns for known addresses that need no new place.
+	Ignore []string
+	// Also are more ways to look at each old address.
+	Also []look.Extra
 	// Allow are the kinds of findings that are let through.
 	Allow []look.Kind
 	// Hosts may be asked too.
@@ -156,6 +166,21 @@ func options() []option {
 			"ca", "", file, "trust the certificates in this PEM file too", check,
 			text(func(input *Input) *string { return &input.CA }),
 		},
+		{
+			"login", "", file, "a file with https://www.example.com name:password on each line, for that site only", check,
+			text(func(input *Input) *string { return &input.Login }),
+		},
+		{
+			"known", "", file, "a sitemap, an access log or a list with addresses that the map has to have, can be repeated", check,
+			more(func(input *Input) *[]string { return &input.Known }),
+		},
+		{
+			"ignore", "", "pattern", "leave known addresses out whose path is like this, as in '*.css', can be repeated", check,
+			more(func(input *Input) *[]string { return &input.Ignore }),
+		},
+		{
+			"also", "", "way", "look at every old address in this way too, can be repeated: " + ways(), check, setAlso,
+		},
 		{"host", "", "name", "also follow redirects over this host, can be repeated", check, setHost},
 		{"allow", "", "kind", "let findings of this kind through and only count them, can be repeated: " + allowable(), check, setAllow},
 		{"redirects", "", number, "how many redirects are allowed on the way (default 1)", check, setRedirects},
@@ -189,6 +214,14 @@ func options() []option {
 func text(field func(*Input) *string) func(*Input, string) error {
 	return func(input *Input, value string) error {
 		*field(input) = value
+
+		return nil
+	}
+}
+
+func more(field func(*Input) *[]string) func(*Input, string) error {
+	return func(input *Input, value string) error {
+		*field(input) = append(*field(input), value)
 
 		return nil
 	}
@@ -269,6 +302,33 @@ func setAllow(input *Input, value string) error {
 	}
 
 	input.Allow = append(input.Allow, look.Kind(value))
+
+	return nil
+}
+
+func ways() string {
+	names := make([]string, 0, len(look.Extras()))
+	for _, extra := range look.Extras() {
+		names = append(names, string(extra))
+	}
+
+	return strings.Join(names, ", ") + "nl"
+}
+
+func setAlso(input *Input, value string) error {
+	extra := look.Extra(value)
+
+	if language, found := strings.CutPrefix(value, string(look.Language)); found {
+		if language == "" || strings.Trim(strings.ToLower(language), "abcdefghijklmnopqrstuvwxyz0123456789-,;=.*") != "" {
+			return fmt.Errorf("%q %w, as in language=nl or language=fr-CA", value, errLanguage)
+		}
+	} else if !slices.Contains(look.Extras(), extra) {
+		return fmt.Errorf("%q %w: %s", value, errAlso, ways())
+	}
+
+	if !slices.Contains(input.Also, extra) {
+		input.Also = append(input.Also, extra)
+	}
 
 	return nil
 }

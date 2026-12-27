@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -33,6 +34,8 @@ var (
 	ErrInput = errors.New("cannot start")
 
 	errNoCertificate = errors.New("holds no certificate")
+	errReadable      = errors.New("can be read by others")
+	errUnknownSite   = errors.New("is not in the map, so nobody would use this login")
 	errUnknownHost   = errors.New("is not in the map: --connect is for a host that is, or that --host names")
 )
 
@@ -57,17 +60,24 @@ func Check(ctx context.Context, input *command.Input, around *Surroundings) (rep
 
 	known, values := collect(table)
 
+	finder, err := readKnown(input, table)
+	if err != nil {
+		return report.Unsettled, err
+	}
+
 	follower := look.NewFollower(known, input.Hosts)
 	err = checkRules(input.Connect, follower)
 	if err != nil {
 		return report.Unsettled, err
 	}
 
+	turns, skipped := look.Plan(table.Rows, input.Also)
+
 	if input.ShowValues {
 		values = nil
 	}
 
-	settings, err := settle(input, around, values)
+	settings, err := settle(input, around, values, follower)
 	if err != nil {
 		return report.Unsettled, err
 	}
@@ -77,12 +87,12 @@ func Check(ctx context.Context, input *command.Input, around *Surroundings) (rep
 
 	follower.Use(client)
 
-	watch := newProgress(around, len(table.Rows), input.Rate)
-	rules := &look.Rules{Redirects: input.Redirects, Values: values}
+	watch := newProgress(around, len(turns), input.Rate)
+	rules := &look.Rules{Redirects: input.Redirects, Values: values, Extras: input.Also}
 	survey := look.NewSurvey(follower, table.Rows)
 	survey.Ask(ctx, input.Parallel)
 
-	results := look.Walk(ctx, follower, table.Rows, rules, input.Parallel, watch.step)
+	results := look.Walk(ctx, follower, turns, rules, input.Parallel, watch.step)
 
 	survey.AskAgain(ctx, input.Parallel)
 	survey.Compare(results, values)
@@ -93,9 +103,8 @@ func Check(ctx context.Context, input *command.Input, around *Surroundings) (rep
 
 	watch.end()
 
-	found := &report.Report{
-		Results: results, Values: values, All: input.All, Quiet: input.Quiet, Notes: append(notes(table, input, values), survey.Notes()...),
-	}
+	said := slices.Concat(notes(table, input, values), survey.Notes(), finder.Notes(), manners(input.Also, skipped))
+	found := &report.Report{Results: results, Addresses: len(table.Rows), Values: values, All: input.All, Quiet: input.Quiet, Notes: said, Known: missing(finder, input, turns)}
 
 	return found.Outcome(), found.Text(around.Output)
 }
@@ -137,6 +146,9 @@ func collect(table *sheet.Sheet) (known []address.Address, values address.Values
 		}
 	}
 
+	// This one comes from --also query.
+	values["redirproof"] = true
+
 	return known, values
 }
 
@@ -151,7 +163,7 @@ func checkRules(rules []ask.Connect, follower *look.Follower) error {
 	return nil
 }
 
-func settle(input *command.Input, around *Surroundings, values address.Values) (*ask.Settings, error) {
+func settle(input *command.Input, around *Surroundings, values address.Values, follower *look.Follower) (*ask.Settings, error) {
 	settings := &ask.Settings{
 		Agent: input.Agent, Connect: input.Connect, Rate: input.Rate, Parallel: input.Parallel,
 		Timeout: input.Timeout, MaxWait: input.MaxWait, Patience: around.Patience,
@@ -175,6 +187,15 @@ func settle(input *command.Input, around *Surroundings, values address.Values) (
 		}
 	}
 
+	if input.Login != "" {
+		logins, err := readLogins(input.Login, follower)
+		if err != nil {
+			return nil, err
+		}
+
+		settings.Logins = logins
+	}
+
 	if input.CA == "" {
 		return settings, nil
 	}
@@ -193,6 +214,60 @@ func settle(input *command.Input, around *Surroundings, values address.Values) (
 	}
 
 	return settings, nil
+}
+
+func readLogins(name string, follower *look.Follower) (ask.Logins, error) {
+	file, err := os.Open(name) //nolint:gosec // the user names this file
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInput, err)
+	}
+
+	defer file.Close() //nolint:errcheck // it was only read
+
+	about, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInput, err)
+	}
+
+	const others = 0o077
+	if runtime.GOOS != "windows" && about.Mode().IsRegular() && about.Mode().Perm()&others != 0 {
+		return nil, fmt.Errorf("%w: %s %w: chmod 600 %s", ErrInput, name, errReadable, plain.Quote(name))
+	}
+
+	logins, sites, err := ask.ReadLogins(file)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrInput, name, err)
+	}
+
+	for index := range sites {
+		if !follower.Inside(sites[index].Host()) {
+			return nil, fmt.Errorf("%w: %s: %s %w", ErrInput, name, sites[index].Host(), errUnknownSite)
+		}
+	}
+
+	return logins, nil
+}
+
+// manners says in which ways nobody looked.
+func manners(also []look.Extra, skipped map[look.Extra]int) []string {
+	if len(also) == 0 {
+		return []string{"looked at each address as the map has it, without cookies and without a language: --also looks in other ways"}
+	}
+
+	names := make([]string, 0, len(also))
+	for _, extra := range also {
+		names = append(names, string(extra))
+	}
+
+	said := []string{"looked at each address as the map has it, and also: " + strings.Join(names, ", ")}
+
+	for _, extra := range also {
+		if skipped[extra] > 0 {
+			said = append(said, plain.Count(skipped[extra], "address has", "addresses have")+" no other spelling for "+string(extra))
+		}
+	}
+
+	return said
 }
 
 func notes(table *sheet.Sheet, input *command.Input, values address.Values) []string {

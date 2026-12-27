@@ -95,3 +95,19 @@ func Duration(length time.Duration) string {
 		return strconv.Itoa(seconds) + " s"
 	}
 }
+
+// Quote writes a word so that a shell reads it as that word, also when it is not safe to print.
+func Quote(word string) string {
+	if word != "" && strings.Trim(word, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:/@-") == "" {
+		return word
+	}
+
+	if Text(word) == word {
+		return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
+	}
+
+	quoted := strconv.QuoteToASCII(word)
+	quoted = strings.ReplaceAll(quoted[1:len(quoted)-1], `\"`, `"`)
+
+	return "$'" + strings.ReplaceAll(quoted, "'", `\'`) + "'"
+}

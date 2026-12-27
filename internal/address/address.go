@@ -457,9 +457,54 @@ func (a *Address) URL() (*url.URL, error) {
 	}, nil
 }
 
-// With is another address on the same host. The path and the query have to be parts of an address already.
-func (a *Address) With(path, query string) Address {
-	return Address{scheme: a.scheme, host: a.host, port: a.port, path: path, query: query, hasQuery: query != ""}
+// With is the same address with another path, which has to be the path of an address already.
+func (a *Address) With(path string) Address {
+	other := *a
+	other.path = path
+
+	return other
+}
+
+// WithQuery is the same address with one part more in its query.
+func (a *Address) WithQuery(part string) Address {
+	other := *a
+	if other.query != "" {
+		part = other.query + "&" + part
+	}
+
+	other.query, other.hasQuery = part, true
+
+	return other
+}
+
+// ReplaceQuery is the same address with another query.
+func (a *Address) ReplaceQuery(query string) Address {
+	other := *a
+	other.query, other.hasQuery = query, query != ""
+
+	return other
+}
+
+// OtherScheme is http for https and the other way round. An address with a port of its own has no other one.
+func (a *Address) OtherScheme() (Address, bool) {
+	other := *a
+
+	other.scheme = HTTP
+	if a.scheme == HTTP {
+		other.scheme = HTTPS
+	}
+
+	return other, a.port == ""
+}
+
+// OtherHost is the same address on another host. A number has no other one.
+func (a *Address) OtherHost(host string) (Address, bool) {
+	other := *a
+	other.host = host
+
+	_, err := netip.ParseAddr(strings.Trim(a.host, "[]"))
+
+	return other, err != nil && strings.Contains(a.host, ".")
 }
 
 // Slash is the same address with a slash at the end when it has none, and without it when it has one.

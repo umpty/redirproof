@@ -29,7 +29,7 @@ func survey(t *testing.T, site server, goals ...string) (kinds []string, asked i
 
 	survey := look.NewSurvey(follower, rows)
 	survey.Ask(t.Context(), 2)
-	results = look.Walk(t.Context(), follower, rows, &look.Rules{Redirects: 1}, 2, func() {})
+	results = look.Walk(t.Context(), follower, as(rows), &look.Rules{Redirects: 1}, 2, func() {})
 	survey.AskAgain(t.Context(), 2)
 	survey.Compare(results, nil)
 

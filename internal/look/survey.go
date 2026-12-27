@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/umpty/redirproof/internal/address"
+	"github.com/umpty/redirproof/internal/ask"
 	"github.com/umpty/redirproof/internal/page"
 	"github.com/umpty/redirproof/internal/plain"
 	"github.com/umpty/redirproof/internal/sheet"
@@ -88,7 +89,7 @@ func beside(at *address.Address) address.Address {
 	if query, asks := at.Query(); asks {
 		last := strings.LastIndexAny(query, "=&") + 1
 
-		return at.With(at.Path(), query[:last]+name)
+		return at.ReplaceQuery(query[:last] + name)
 	}
 
 	trimmed := strings.TrimSuffix(at.Path(), "/")
@@ -98,7 +99,7 @@ func beside(at *address.Address) address.Address {
 		name += extension
 	}
 
-	return at.With(place+"/"+name+at.Path()[len(trimmed):], "")
+	return at.With(place + "/" + name + at.Path()[len(trimmed):])
 }
 
 // Ask tries the addresses that do not exist.
@@ -140,7 +141,7 @@ func (s *Survey) spread(ctx context.Context, probes []address.Address, parallel 
 }
 
 func (s *Survey) try(ctx context.Context, probe *address.Address) {
-	fact, err := s.follow.Look(ctx, probe)
+	fact, err := s.follow.Look(ctx, probe, &ask.Visitor{})
 
 	s.lock.Lock()
 	defer s.lock.Unlock()
@@ -187,7 +188,7 @@ func (s *Survey) Compare(results []Result, values address.Values) {
 				same[one.Text] = map[string]*address.Address{}
 			}
 
-			same[one.Text][result.Way.Place.Key()] = &result.Way.Place
+			same[one.Text][result.Row.Want.New.Key()] = &result.Row.Want.New
 		}
 	}
 
@@ -210,7 +211,7 @@ func (s *Survey) doubt(result *Result, same map[string]*address.Address, values 
 
 	if len(same) > 1 {
 		result.add(SamePage, shown, "shows the same text as "+plain.Count(len(same)-1, "other new address", "other new addresses")+
-			", such as "+values.Show(another(same, place.Key())))
+			", such as "+values.Show(another(same, result.Row.Want.New.Key())))
 	}
 }
 

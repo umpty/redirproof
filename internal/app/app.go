@@ -1,0 +1,258 @@
+// Package app runs one check from the map to the report.
+package app
+
+import (
+	"context"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/umpty/redirproof/internal/address"
+	"github.com/umpty/redirproof/internal/ask"
+	"github.com/umpty/redirproof/internal/command"
+	"github.com/umpty/redirproof/internal/look"
+	"github.com/umpty/redirproof/internal/plain"
+	"github.com/umpty/redirproof/internal/report"
+	"github.com/umpty/redirproof/internal/sheet"
+)
+
+const (
+	stdin = "-"
+	// crowd is how many old addresses on one new address are worth a note.
+	crowd = 10
+)
+
+var (
+	// ErrInput means that what the user gave cannot be used.
+	ErrInput = errors.New("cannot start")
+
+	errNoCertificate = errors.New("holds no certificate")
+	errUnknownHost   = errors.New("is not in the map: --connect is for a host that is, or that --host names")
+)
+
+// Surroundings are what the program works with.
+type Surroundings struct {
+	Input   io.Reader
+	Output  io.Writer
+	Errors  io.Writer
+	Version string
+	// Watched tells that somebody reads the errors on a terminal.
+	Watched bool
+	// Patience is the first wait when a server gives no time. 0 is the usual one.
+	Patience time.Duration
+}
+
+// Check tests a map and writes the report.
+func Check(ctx context.Context, input *command.Input, around *Surroundings) (report.Outcome, error) {
+	table, err := readMap(input, around)
+	if err != nil {
+		return report.Unsettled, err
+	}
+
+	known, values := collect(table)
+
+	follower := look.NewFollower(known, input.Hosts)
+	err = checkRules(input.Connect, follower)
+	if err != nil {
+		return report.Unsettled, err
+	}
+
+	if input.ShowValues {
+		values = nil
+	}
+
+	settings, err := settle(input, around, values)
+	if err != nil {
+		return report.Unsettled, err
+	}
+
+	client := ask.New(settings)
+	defer client.Close()
+
+	follower.Use(client)
+
+	watch := newProgress(around, len(table.Rows), input.Rate)
+	rules := &look.Rules{Redirects: input.Redirects, Values: values}
+	results := look.Walk(ctx, follower, table.Rows, rules, input.Parallel, watch.step)
+
+	watch.end()
+
+	found := &report.Report{Results: results, Values: values, All: input.All, Quiet: input.Quiet, Notes: notes(table, input, values)}
+
+	return found.Outcome(), found.Text(around.Output)
+}
+
+func readMap(input *command.Input, around *Surroundings) (*sheet.Sheet, error) {
+	from := around.Input
+
+	if input.Argument != stdin {
+		file, err := os.Open(input.Argument)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInput, err)
+		}
+
+		defer file.Close() //nolint:errcheck // it was only read
+
+		from = file
+	}
+
+	table, err := sheet.Read(from, sheet.Sites{Old: input.Old, New: input.New})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrInput, input.Argument, err)
+	}
+
+	return table, nil
+}
+
+func collect(table *sheet.Sheet) (known []address.Address, values address.Values) {
+	values = address.Values{}
+
+	for index := range table.Rows {
+		row := &table.Rows[index]
+
+		known = append(known, row.Old)
+		values.Add(&row.Old)
+
+		if row.Want.Gone == 0 {
+			known = append(known, row.Want.New)
+			values.Add(&row.Want.New)
+		}
+	}
+
+	return known, values
+}
+
+// checkRules refuses a rule for a host that is not there, because with a typing error the public server would be tested.
+func checkRules(rules []ask.Connect, follower *look.Follower) error {
+	for index := range rules {
+		if !follower.Inside(rules[index].Host()) {
+			return fmt.Errorf("%w: %s %w", ErrInput, rules[index].Host(), errUnknownHost)
+		}
+	}
+
+	return nil
+}
+
+func settle(input *command.Input, around *Surroundings, values address.Values) (*ask.Settings, error) {
+	settings := &ask.Settings{
+		Agent: input.Agent, Connect: input.Connect, Rate: input.Rate, Parallel: input.Parallel,
+		Timeout: input.Timeout, MaxWait: input.MaxWait, Patience: around.Patience,
+	}
+
+	if settings.Agent == "" {
+		settings.Agent = "redirproof/" + strings.TrimPrefix(around.Version, "v") + " (+https://github.com/umpty/redirproof)"
+	}
+
+	if input.Verbose {
+		var lock sync.Mutex
+
+		settings.Log = func(moment time.Time, to *address.Address, result string) {
+			line := moment.UTC().Format(time.RFC3339) + " GET " + values.Show(to) + " " + result
+
+			lock.Lock()
+			defer lock.Unlock()
+
+			//nolint:errcheck // the request was sent, and a log that cannot be written changes nothing about the result
+			_, _ = fmt.Fprintln(around.Errors, plain.Text(line))
+		}
+	}
+
+	if input.CA == "" {
+		return settings, nil
+	}
+
+	pem, err := os.ReadFile(input.CA)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInput, err)
+	}
+
+	if settings.Roots, err = x509.SystemCertPool(); err != nil {
+		settings.Roots = x509.NewCertPool()
+	}
+
+	if !settings.Roots.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("%w: %s %w", ErrInput, input.CA, errNoCertificate)
+	}
+
+	return settings, nil
+}
+
+func notes(table *sheet.Sheet, input *command.Input, values address.Values) []string {
+	var said []string
+
+	if table.Guessed {
+		said = append(said, "the map is no UTF-8 and was read as Windows-1252")
+	}
+
+	if table.Repeated > 0 {
+		said = append(said, plain.Count(table.Repeated, "line says", "lines say")+" the same as an earlier one")
+	}
+
+	if table.Comments > 0 {
+		said = append(said, plain.Count(table.Comments, "line starts", "lines start")+" with # and "+
+			plain.Choose(table.Comments, "was", "were")+" left out")
+	}
+
+	if len(table.Ignored) > 0 {
+		said = append(said, "columns that were not used: "+strings.Join(table.Ignored, ", "))
+	}
+
+	if len(input.Connect) > 0 {
+		places := make([]string, 0, len(input.Connect))
+		for index := range input.Connect {
+			places = append(places, input.Connect[index].Text())
+		}
+
+		said = append(said, "looked for "+strings.Join(places, ", ")+", all other hosts at their public address")
+	}
+
+	return append(said, crowds(table, values)...)
+}
+
+// crowds names the new addresses that take many old ones. Search engines treat such a target as an error page.
+func crowds(table *sheet.Sheet, values address.Values) []string {
+	const most = 5
+
+	counts := map[string]int{}
+	names := map[string]string{}
+
+	for index := range table.Rows {
+		if want := &table.Rows[index].Want; want.Gone == 0 {
+			counts[want.New.Key()]++
+			names[want.New.Key()] = values.Show(&want.New)
+		}
+	}
+
+	keys := []string{}
+
+	for key, count := range counts {
+		if count >= crowd {
+			keys = append(keys, key)
+		}
+	}
+
+	slices.SortFunc(keys, func(one, other string) int {
+		if counts[one] != counts[other] {
+			return counts[other] - counts[one]
+		}
+
+		return strings.Compare(one, other)
+	})
+
+	said := []string{}
+	for _, key := range keys[:min(len(keys), most)] {
+		said = append(said, plain.Number(counts[key])+" old addresses lead to "+names[key])
+	}
+
+	if len(keys) > most {
+		said = append(said, plain.Number(len(keys)-most)+" more new addresses take "+plain.Number(crowd)+" old ones or more")
+	}
+
+	return said
+}

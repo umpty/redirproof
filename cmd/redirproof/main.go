@@ -1,71 +1,140 @@
-// Command redirproof prints a greeting.
+// Command redirproof tests after a website move whether every old address leads straight to the right new one.
 package main
 
 import (
+	"context"
 	"errors"
-	"flag"
 	"fmt"
-	"io"
 	"os"
+	"os/signal"
 	"runtime"
 	"runtime/debug"
 	"syscall"
 
-	"github.com/umpty/redirproof/internal/greet"
+	"github.com/umpty/redirproof/internal/app"
+	"github.com/umpty/redirproof/internal/command"
+	"github.com/umpty/redirproof/internal/plain"
+	"github.com/umpty/redirproof/internal/report"
 )
 
 const (
-	exitFailure = 1
-	exitUsage   = 2
+	exitFindings  = 1
+	exitUsage     = 2
+	exitUnsettled = 3
+	exitSignal    = 128
 )
 
-const usage = "usage: redirproof [--help | --version]\n"
-
-const help = usage + `
-  -h, --help  print this help
-  --version   print the version
-
-Exit codes: 0 success, 1 failure, 2 wrong usage
-
-Example: redirproof
-`
-
-var errArgument = errors.New("unexpected argument")
-
 func main() {
-	text, err := respond(os.Args[1:])
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "redirproof: %v\n%s", err, usage)
-		os.Exit(exitUsage)
-	}
-
-	if _, err := os.Stdout.WriteString(text); err != nil && !closedPipe(err) {
-		fmt.Fprintf(os.Stderr, "redirproof: %v\n", err)
-		os.Exit(exitFailure)
-	}
+	os.Exit(run())
 }
 
-func respond(arguments []string) (string, error) {
-	flags := flag.NewFlagSet("redirproof", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
+func run() int {
+	input, err := command.Parse(os.Args[1:])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "redirproof: %s\n%s", plain.Lines(err.Error()), command.Usage(input.Command))
 
-	showVersion := flags.Bool("version", false, "")
-
-	if err := flags.Parse(arguments); errors.Is(err, flag.ErrHelp) {
-		return help, nil
-	} else if err != nil {
-		return "", fmt.Errorf("arguments: %w", err)
+		return exitUsage
 	}
 
-	if flags.NArg() > 0 {
-		return "", fmt.Errorf("%w: %s", errArgument, flags.Arg(0))
+	if input.Command == command.Check {
+		return check(input)
 	}
 
-	if *showVersion {
-		return "redirproof " + version() + "\n", nil
+	if _, err := os.Stdout.WriteString(answer(input)); err != nil {
+		return failed(err)
 	}
 
-	return greet.Greet("world") + "\n", nil
+	return 0
+}
+
+// answer is the text of a command that asks no server.
+func answer(input *command.Input) string {
+	switch input.Command {
+	case command.Version:
+		return "redirproof " + version() + "\n"
+	case command.Man:
+		return command.Manual()
+	case command.Completions:
+		return command.Script(input.Argument)
+	case command.None, command.Check, command.Help:
+	}
+
+	return command.Describe(command.Name(input.Argument))
+}
+
+func check(input *command.Input) int {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+
+	go func() {
+		cancel(stopped{<-signals})
+		// A second signal ends the program at once.
+		signal.Stop(signals)
+	}()
+
+	outcome, err := app.Check(ctx, input, &app.Surroundings{
+		Input: os.Stdin, Output: os.Stdout, Errors: os.Stderr, Version: version(), Watched: terminal(os.Stderr),
+	})
+
+	if stop, ok := errors.AsType[stopped](context.Cause(ctx)); ok {
+		return stop.code()
+	}
+
+	if err != nil {
+		return failed(err)
+	}
+
+	switch outcome {
+	case report.Faulty:
+		return exitFindings
+	case report.Unsettled:
+		return exitUnsettled
+	case report.Right:
+	}
+
+	return 0
+}
+
+func failed(err error) int {
+	if closedPipe(err) {
+		return exitUnsettled
+	}
+
+	fmt.Fprintf(os.Stderr, "redirproof: %s\n", plain.Lines(err.Error()))
+
+	if errors.Is(err, app.ErrInput) {
+		return exitUsage
+	}
+
+	return exitUnsettled
+}
+
+type stopped struct{ signal os.Signal }
+
+// Error names the signal.
+func (s stopped) Error() string { return s.signal.String() }
+
+func (s stopped) code() int {
+	if number, known := s.signal.(syscall.Signal); known {
+		return exitSignal + int(number)
+	}
+
+	return exitUnsettled
+}
+
+// terminal tells whether somebody can read there. The null device is a device too, but nobody is behind it.
+func terminal(file *os.File) bool {
+	about, err := file.Stat()
+	if err != nil || about.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+
+	null, err := os.Stat(os.DevNull)
+
+	return err != nil || !os.SameFile(about, null)
 }
 
 // version returns the tag the program was built from.

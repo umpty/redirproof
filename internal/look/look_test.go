@@ -1,0 +1,306 @@
+package look_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/umpty/redirproof/internal/address"
+	"github.com/umpty/redirproof/internal/ask"
+	"github.com/umpty/redirproof/internal/look"
+	"github.com/umpty/redirproof/internal/sheet"
+)
+
+const (
+	oldSite = "http://old.example"
+	newSite = "https://new.example"
+)
+
+const (
+	loop       = string(look.LoopKind)
+	dead       = string(look.Dead)
+	wrong      = string(look.Wrong)
+	slash      = string(look.Slash)
+	chain      = string(look.Chain)
+	temporary  = string(look.Temporary)
+	unanswered = string(look.Unanswered)
+)
+
+// server answers with the status and the Location that stand in the map. What is not there is a page.
+type server map[string]string
+
+func (s server) Get(_ context.Context, to *address.Address) (*ask.Answer, error) {
+	said, known := s[to.Written()]
+	if !known {
+		return &ask.Answer{Status: http.StatusOK, Header: http.Header{}}, nil
+	}
+
+	status, target, _ := strings.Cut(said, " ")
+	if status == "fail" {
+		return &ask.Answer{Failure: &ask.Failure{Kind: ask.Kind(target), Text: "because"}}, nil
+	}
+
+	answer := &ask.Answer{Header: http.Header{}}
+	for _, digit := range status {
+		answer.Status = 10*answer.Status + int(digit-'0')
+	}
+
+	if target != "" {
+		answer.Header["Location"] = strings.Split(target, " | ")
+	}
+
+	return answer, nil
+}
+
+func parse(t *testing.T, text string) address.Address {
+	t.Helper()
+
+	parsed, err := address.Parse(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return parsed
+}
+
+func judge(t *testing.T, asker look.Asker, from, target string, redirects int) (kinds, texts string) {
+	t.Helper()
+
+	row := sheet.Row{Old: parse(t, from)}
+	known := []address.Address{row.Old, parse(t, newSite)}
+
+	switch target {
+	case "410":
+		row.Want.Gone = http.StatusGone
+	case "404":
+		row.Want.Gone = http.StatusNotFound
+	default:
+		row.Want.New = parse(t, target)
+	}
+
+	follower := look.NewFollower(known, []string{"extra.example"})
+	follower.Use(asker)
+
+	way, err := follower.Follow(t.Context(), &row.Old)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	values := address.Values{}
+	values.Add(&row.Old)
+	values.Add(&row.Want.New)
+
+	rules := &look.Rules{Redirects: redirects, Values: values}
+
+	findings := rules.Judge(way, &row.Want)
+	kind, text := make([]string, 0, len(findings)), make([]string, 0, len(findings))
+
+	for _, finding := range findings {
+		kind = append(kind, string(finding.Kind))
+		text = append(text, finding.Text)
+	}
+
+	return strings.Join(kind, " "), strings.Join(text, "; ")
+}
+
+func TestJudgesTheWay(t *testing.T) {
+	t.Parallel()
+
+	const goal = newSite + "/b"
+
+	for _, test := range []struct {
+		name  string
+		site  server
+		old   string
+		goal  string
+		kinds string
+		text  string
+	}{
+		{name: "301", site: server{oldSite + "/a": "301 " + goal}},
+		{name: "308", site: server{oldSite + "/a": "308 " + goal}},
+		{name: "other spelling", site: server{oldSite + "/a": "301 HTTPS://NEW.example:443/%62"}},
+		{name: "own fragment", site: server{oldSite + "/a": "301 " + goal + "#x"}},
+		{name: "wanted fragment", site: server{oldSite + "/a": "301 " + goal + "#x"}, goal: goal + "#x"},
+		{name: "stays", old: goal},
+		{name: "gone", site: server{oldSite + "/a": "410"}, goal: "410"},
+		{name: "gone with 404", site: server{oldSite + "/a": "404"}, goal: "404"},
+
+		{name: "302", site: server{oldSite + "/a": "302 " + goal}, kinds: temporary, text: "answers 302"},
+		{name: "303", site: server{oldSite + "/a": "303 " + goal}, kinds: temporary, text: "answers 303"},
+		{name: "307", site: server{oldSite + "/a": "307 " + goal}, kinds: temporary, text: "answers 307"},
+		{
+			name: "300", site: server{oldSite + "/a": "300 " + goal}, kinds: dead, text: "answers 300",
+		},
+		{
+			name:  "chain over www and https",
+			site:  server{oldSite + "/a": "301 http://www.old.example/a", "http://www.old.example/a": "301 " + goal},
+			kinds: chain, text: "takes 2 redirects, at most 1 is allowed: http://www.old.example/a, " + goal,
+		},
+		{
+			name:  "chain with a temporary step",
+			site:  server{oldSite + "/a": "301 /c", oldSite + "/c": "302 " + goal},
+			kinds: "chain temporary", text: "http://old.example/c answers 302",
+		},
+		{name: "home page", site: server{oldSite + "/a": "301 " + newSite}, kinds: wrong, text: "goes to https://new.example/, expected " + goal},
+		{name: "http in place of https", site: server{oldSite + "/a": "301 http://new.example/b"}, kinds: wrong, text: "goes to http://new.example/b"},
+		{name: "upper case", site: server{oldSite + "/a": "301 " + newSite + "/B"}, kinds: wrong, text: "/B"},
+		{name: "extra query", site: server{oldSite + "/a": "301 " + goal + "?from=s3cret"}, kinds: wrong, text: "/b?from=***, expected"},
+		{name: "slash", site: server{oldSite + "/a": "301 " + goal + "/"}, kinds: slash, text: "goes to " + goal + "/, expected"},
+		{name: "no slash", site: server{oldSite + "/a": "301 " + goal}, goal: goal + "/", kinds: slash, text: "goes to " + goal + ", expected"},
+		{name: "lost fragment", site: server{oldSite + "/a": "301 " + goal}, goal: goal + "#x", kinds: wrong, text: "expected #x"},
+		{name: "no redirect", kinds: "unmoved", text: "answers itself, expected a redirect to " + goal},
+		{name: "old is dead", site: server{oldSite + "/a": "404"}, kinds: dead, text: "answers 404"},
+		{name: "new is dead", site: server{oldSite + "/a": "301 " + goal, goal: "404"}, kinds: dead, text: goal + " answers 404"},
+		{name: "new is empty", site: server{oldSite + "/a": "301 " + goal, goal: "204"}, kinds: dead, text: "answers 204"},
+		{name: "wrong and dead", site: server{oldSite + "/a": "301 " + newSite, newSite + "/": "500"}, kinds: "dead wrong", text: "answers 500"},
+		{name: "itself", site: server{oldSite + "/a": "301 /a"}, kinds: loop, text: "circles"},
+		{name: "circle", site: server{oldSite + "/a": "301 /b", oldSite + "/b": "301 /a"}, kinds: loop, text: "circles"},
+		{name: "outside", site: server{oldSite + "/a": "301 https://evil.example/b?t=s3cret"}, kinds: wrong, text: "no host of the map"},
+		{name: "inside a network", site: server{oldSite + "/a": "301 http://169.254.169.254/latest"}, kinds: wrong, text: "was not followed"},
+		{name: "extra host", site: server{oldSite + "/a": "301 http://extra.example/", "http://extra.example/": "301 " + goal}, kinds: chain},
+		{name: "no Location", site: server{oldSite + "/a": "301"}, kinds: dead, text: "without saying where to"},
+		{name: "two Locations", site: server{oldSite + "/a": "301 " + goal + " | /c"}, kinds: dead, text: "more than one address"},
+		{name: "mail", site: server{oldSite + "/a": "301 mailto:x@new.example"}, kinds: dead, text: "neither http nor https"},
+		{name: "password", site: server{oldSite + "/a": "301 " + strings.Replace(goal, "//", "//a:s3cret@", 1)}, kinds: dead, text: "holds a user name"},
+
+		{name: "gone but a page", goal: "410", kinds: "unmoved", text: "expected 410"},
+		{name: "gone with another status", site: server{oldSite + "/a": "404"}, goal: "410", kinds: dead, text: "answers 404, expected 410"},
+		{name: "gone but moved", site: server{oldSite + "/a": "301 " + newSite}, goal: "410", kinds: "wrong chain", text: "expected 410"},
+		{name: "gone after a step", site: server{oldSite + "/a": "301 /b", oldSite + "/b": "410"}, goal: "410", kinds: chain, text: "none is allowed"},
+
+		{name: "login", site: server{oldSite + "/a": "301 " + goal, goal: "401"}, kinds: unanswered, text: "the page was not seen"},
+		{name: "block", site: server{oldSite + "/a": "403"}, kinds: unanswered, text: "answers 403"},
+		{name: "busy", site: server{oldSite + "/a": "301 " + goal, goal: "503"}, kinds: unanswered, text: "answers 503"},
+		{name: "silent", site: server{oldSite + "/a": "fail silent"}, kinds: unanswered, text: "gives no answer: because"},
+		{name: "silent target", site: server{oldSite + "/a": "301 " + goal, goal: "fail limited"}, kinds: unanswered, text: goal + " gives no answer"},
+		{name: "silent wrong target", site: server{oldSite + "/a": "301 /c", oldSite + "/c": "fail gave up"}, kinds: "wrong unanswered"},
+		{name: "certificate", site: server{oldSite + "/a": "301 " + goal, goal: "fail certificate"}, kinds: dead, text: "cannot be opened"},
+		{name: "no host", site: server{oldSite + "/a": "fail no host"}, kinds: dead, text: "cannot be opened"},
+		{name: "private", site: server{oldSite + "/a": "fail private"}, kinds: unanswered, text: "name it with --connect"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			if test.old == "" {
+				test.old = oldSite + "/a"
+			}
+
+			if test.goal == "" {
+				test.goal = goal
+			}
+
+			kinds, texts := judge(t, test.site, test.old, test.goal, 1)
+			if kinds != test.kinds || !strings.Contains(texts, test.text) || strings.Contains(texts, "s3cret") {
+				t.Errorf("found %q: %q, want %q: %q", kinds, texts, test.kinds, test.text)
+			}
+		})
+	}
+}
+
+func TestAllowsAsManyRedirectsAsAsked(t *testing.T) {
+	t.Parallel()
+
+	site := server{
+		oldSite + "/a": "301 https://old.example/a", "https://old.example/a": "301 " + newSite + "/b",
+		oldSite + "/c": "301 https://old.example/c", "https://old.example/c": "410",
+	}
+
+	for goal, from := range map[string]string{newSite + "/b": oldSite + "/a", "410": oldSite + "/c"} {
+		if kinds, text := judge(t, site, from, goal, 1); kinds != chain {
+			t.Errorf("with 1 redirect: %q: %s", kinds, text)
+		}
+
+		if kinds, text := judge(t, site, from, goal, 2); kinds != "" {
+			t.Errorf("with 2 redirects: %q: %s", kinds, text)
+		}
+	}
+}
+
+func TestStopsAfterTenRedirects(t *testing.T) {
+	t.Parallel()
+
+	site := server{}
+	for letter := 'a'; letter < 'z'; letter++ {
+		site[oldSite+"/"+string(letter)] = "301 /" + string(letter+1)
+	}
+
+	if kinds, text := judge(t, site, oldSite+"/a", oldSite+"/z", 10); kinds != loop || !strings.Contains(text, "after 10 redirects") {
+		t.Errorf("found %q: %s", kinds, text)
+	}
+}
+
+type counter struct {
+	server server
+	asked  atomic.Int32
+}
+
+func (c *counter) Get(ctx context.Context, to *address.Address) (*ask.Answer, error) {
+	c.asked.Add(1)
+
+	return c.server.Get(ctx, to)
+}
+
+func TestAsksForAnAddressOnlyOnceAndKeepsTheOrder(t *testing.T) {
+	t.Parallel()
+
+	const many = 200
+
+	site := &counter{server: server{}}
+	rows := make([]sheet.Row, many)
+
+	for index := range rows {
+		rows[index] = sheet.Row{Line: index, Old: parse(t, oldSite+"/"+strings.Repeat("x", index)), Want: sheet.Want{New: parse(t, newSite)}}
+		site.server[rows[index].Old.Written()] = "301 " + newSite
+	}
+
+	follower := look.NewFollower([]address.Address{rows[0].Old, rows[0].Want.New}, nil)
+	follower.Use(site)
+
+	var passed atomic.Int32
+
+	results := look.Walk(t.Context(), follower, rows, &look.Rules{Redirects: 1}, 8, func() { passed.Add(1) })
+
+	for index := range results {
+		if results[index].Row.Line != index || results[index].Way == nil || len(results[index].Findings) != 0 {
+			t.Errorf("result %d = %+v", index, results[index])
+		}
+	}
+
+	if asked := site.asked.Load(); asked != many+1 || passed.Load() != many {
+		t.Errorf("asked %d times, want %d, and passed %d", asked, many+1, passed.Load())
+	}
+}
+
+var errStopped = errors.New("stopped")
+
+type stopping struct{ cancel context.CancelFunc }
+
+func (s stopping) Get(context.Context, *address.Address) (*ask.Answer, error) {
+	s.cancel()
+
+	return nil, errStopped
+}
+
+func TestLeavesTheRestWhenItIsStopped(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+
+	rows := make([]sheet.Row, 50)
+	for index := range rows {
+		rows[index].Old = parse(t, oldSite+"/a")
+		rows[index].Line = index
+	}
+
+	follower := look.NewFollower([]address.Address{rows[0].Old}, nil)
+	follower.Use(stopping{cancel})
+
+	for index, result := range look.Walk(ctx, follower, rows, &look.Rules{}, 2, func() {}) {
+		if result.Way != nil || result.Row.Line != index {
+			t.Errorf("result %d = %+v, want none", index, result)
+		}
+	}
+}

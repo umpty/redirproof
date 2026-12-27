@@ -70,7 +70,7 @@ type Answer struct {
 	Status  int
 	// Cut tells that the page is longer than what was read.
 	Cut bool
-	// Page tells that this is a web page. Of other files the body is left out.
+	// Page tells that this is a web page. Of other files the body holds the start.
 	Page bool
 	// Empty tells that there was no body at all.
 	Empty bool
@@ -417,31 +417,32 @@ func (c *Client) exchange(ctx context.Context, to *address.Address, as *Visitor)
 	return answer
 }
 
-// read takes the page when there is one. Of everything else it takes only as much as keeps the connection usable.
+// read takes the page when there is one, and the start of another file. The rest of an answer says nothing, but as long as
+// it is short it is read, so that the connection can be used again.
 func (a *Answer) read(response *http.Response) error {
-	var (
-		length int64
-		err    error
-	)
+	most := int64(leftover)
 
-	if a.Status == http.StatusOK && (a.Page || strings.HasSuffix(response.Request.URL.Path, "/robots.txt")) {
-		a.Body, err = io.ReadAll(io.LimitReader(response.Body, Longest+1))
-		length = int64(len(a.Body))
-		a.Cut = length > Longest
-		a.Body = a.Body[:min(length, Longest)]
-	} else if length, err = io.CopyN(io.Discard, response.Body, leftover); errors.Is(err, io.EOF) || a.Status != http.StatusOK {
-		err = nil
+	wanted := a.Status == http.StatusOK
+	if wanted && (a.Page || strings.HasSuffix(response.Request.URL.Path, "/robots.txt")) {
+		most = Longest
 	}
 
-	a.Empty = length == 0
-
+	body, err := io.ReadAll(io.LimitReader(response.Body, most+1))
 	if closed := response.Body.Close(); err == nil {
 		err = closed
+	}
+
+	if !wanted {
+		return nil
 	}
 
 	if err != nil {
 		return fmt.Errorf("read: %w", err)
 	}
+
+	a.Empty = len(body) == 0
+	a.Cut = a.Page && int64(len(body)) > most
+	a.Body = body[:min(int64(len(body)), most)]
 
 	return nil
 }

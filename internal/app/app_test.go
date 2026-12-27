@@ -241,6 +241,44 @@ func TestHidesSecretsAndEscapeCodes(t *testing.T) {
 	has(t, check(t, secret, "/a?id=9,/new/a\n", "--show-values"), report.Faulty, "token=hunter2#hunter2")
 }
 
+func TestWritesOutWhatATitleHides(t *testing.T) {
+	t.Parallel()
+
+	evil := func(writer http.ResponseWriter, request *http.Request) {
+		if request.Host == newHost {
+			fake.Page(writer, "<title>Not found\u202e\x1b[2J\u200b</title>", "x")
+
+			return
+		}
+
+		moved(writer, request)
+	}
+
+	const want = `calls itself "Not found\u202e\x1b[2J\u200b"`
+
+	has(t, check(t, evil, tableA), report.Unsettled, want)
+	has(t, check(t, evil, tableA, "--json"), report.Unsettled, strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(want))
+}
+
+func TestWritesOutWhatAColumnHides(t *testing.T) {
+	t.Parallel()
+
+	has(t, check(t, moved, "old,new,\"x\nall is right\"\n/a,/new/a,x\n"), report.Right, `columns that were not used: x\nall is right`)
+}
+
+func TestNamesAFileOnOneLine(t *testing.T) {
+	t.Parallel()
+
+	input, err := command.Parse([]string{checks, "missing\nall 5 addresses lead straight to their new one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := app.Check(t.Context(), input, &app.Surroundings{}); err == nil || strings.Contains(err.Error(), "\n") {
+		t.Errorf("error = %q, want one line", err)
+	}
+}
+
 func TestNeverLooksInsideANetwork(t *testing.T) {
 	t.Parallel()
 

@@ -237,12 +237,16 @@ func another(all map[string]*address.Address, own string) *address.Address {
 
 func (s *Survey) isMissing(at *address.Address, one *page.Page) bool {
 	// The start page exists, and many servers show it for everything that does not.
-	if _, asks := at.Query(); at.Path() == "/" && !asks || !one.HTML {
+	if _, asks := at.Query(); at.Path() == "/" && !asks {
 		return false
 	}
 
 	return slices.ContainsFunc(s.missing[at.Origin()], func(missing *page.Page) bool {
-		return missing.HTML && (missing.Shape == one.Shape ||
-			missing.Title+missing.Headline != "" && missing.Title == one.Title && missing.Headline == one.Headline)
+		if !one.HTML || !missing.HTML {
+			return one.HTML == missing.HTML && one.Text == missing.Text
+		}
+
+		return missing.Shape == one.Shape ||
+			missing.Title+missing.Headline != "" && missing.Title == one.Title && missing.Headline == one.Headline
 	})
 }

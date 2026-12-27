@@ -34,6 +34,8 @@ const (
 	unanswered = string(look.Unanswered)
 )
 
+func kind(name string) http.Header { return http.Header{"Content-Type": {name}} }
+
 // server answers with the status and the Location that stand in the map. What is not there is a page.
 type server map[string]string
 
@@ -46,7 +48,7 @@ func (s server) Get(_ context.Context, to *address.Address, _ *ask.Visitor) (*as
 
 	if !known {
 		return &ask.Answer{
-			Status: http.StatusOK, Header: http.Header{"Content-Type": {"text/html"}}, Page: true, Body: []byte("<h1>Page</h1>" + to.Written()),
+			Status: http.StatusOK, Header: kind("text/html"), Page: true, Body: []byte("<h1>Page</h1>" + to.Written()),
 		}, nil
 	}
 
@@ -56,8 +58,12 @@ func (s server) Get(_ context.Context, to *address.Address, _ *ask.Visitor) (*as
 	}
 
 	answer := &ask.Answer{Header: http.Header{}}
+	if status == "file" {
+		return &ask.Answer{Status: http.StatusOK, Header: kind("application/json"), Body: []byte(target)}, nil
+	}
+
 	if status == "page" {
-		return &ask.Answer{Status: http.StatusOK, Header: http.Header{"Content-Type": {"text/html"}}, Page: true, Body: []byte(target)}, nil
+		return &ask.Answer{Status: http.StatusOK, Header: kind("text/html"), Page: true, Body: []byte(target)}, nil
 	}
 
 	for _, digit := range status {

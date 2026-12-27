@@ -132,7 +132,7 @@ func TestGoesOnAfterItWasKilledHalfway(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := file.WriteString(`{"moment":"2030-`); err != nil {
+	if _, err := file.WriteString(`{"moment":"2030-` + strings.Repeat("x", 5000)); err != nil {
 		t.Fatal(err)
 	}
 

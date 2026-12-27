@@ -61,7 +61,7 @@ type Page struct {
 	Block string `json:"block,omitzero"`
 	// Canonical are the addresses that the page calls the original, when they are not its own.
 	Canonical []address.Address `json:"canonical,omitzero"`
-	// Text is the sum of all that can be read.
+	// Text is the sum of all that can be read, or of the start of a file that is no page.
 	Text Sum `json:"text,omitzero"`
 	// Shape is the sum of the text without what may differ on an error page: numbers, and words of the address.
 	Shape Sum `json:"shape,omitzero"`
@@ -80,7 +80,7 @@ type Source struct {
 	At     *address.Address
 	Header http.Header
 	Body   []byte
-	// HTML tells that the body is a web page. Of other files there is no body.
+	// HTML tells that the body is a web page. Of other files it is only the start.
 	HTML bool
 	Cut  bool
 	// Empty tells that nothing at all was sent.
@@ -101,6 +101,8 @@ func Read(source *Source) *Page {
 	reader.header(source.Header)
 
 	if !source.HTML {
+		reader.page.Text = sha256.Sum256(source.Body)
+
 		return reader.page
 	}
 

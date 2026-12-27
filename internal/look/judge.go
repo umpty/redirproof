@@ -30,22 +30,53 @@ const (
 	Chain Kind = "chain"
 	// Temporary has a redirect that does not count as a move.
 	Temporary Kind = "temporary"
+	// Refresh is a page that sends its visitors on.
+	Refresh Kind = "refresh"
+	// Canonical is a page that calls another address the original.
+	Canonical Kind = "canonical"
+	// NoIndex is a page that search engines are told to leave out.
+	NoIndex Kind = "noindex"
+	// SoftError looks like an error page, although it says 200.
+	SoftError Kind = "soft-404"
+	// SamePage shows the text of another new address.
+	SamePage Kind = "same-page"
+	// Empty has nothing to see.
+	Empty Kind = "empty"
 	// Unanswered could not be looked at.
 	Unanswered Kind = "unanswered"
 )
 
 // Kinds are all kinds, the most serious first.
 func Kinds() []Kind {
-	return []Kind{LoopKind, Dead, Wrong, Unmoved, Slash, Chain, Temporary, Unanswered}
+	return []Kind{LoopKind, Dead, Wrong, Unmoved, Slash, Chain, Temporary, Refresh, Canonical, NoIndex, Unanswered, SoftError, SamePage, Empty}
 }
 
 // Certain tells whether a finding of this kind is a fault. The other kinds only say that nobody can be sure.
-func (k Kind) Certain() bool { return k != Unanswered }
+func (k Kind) Certain() bool {
+	return !slices.Contains([]Kind{Unanswered, SoftError, SamePage, Empty}, k)
+}
+
+// Allowable are the kinds that the user can decide to let through.
+func Allowable() []Kind {
+	return []Kind{Slash, Temporary, Refresh, Canonical, NoIndex, SoftError, SamePage, Empty}
+}
 
 // Finding is one thing that is not right.
 type Finding struct {
 	Kind Kind
+	// Place is the address on the way that it is about, or nothing when it is about the old one.
+	Place string
+	// Text says what is not right.
 	Text string
+}
+
+// Sentence is the text with the place that it is about.
+func (f *Finding) Sentence() string {
+	if f.Place == "" {
+		return f.Text
+	}
+
+	return "leads to " + f.Place + ", which " + f.Text
 }
 
 // Rules say how strict to be.
@@ -68,12 +99,16 @@ func (r *Rules) Judge(way *Way, want *sheet.Want) []Finding {
 	judge.end()
 	judge.hops()
 
-	order := Kinds()
-	slices.SortStableFunc(judge.findings, func(one, other Finding) int {
-		return slices.Index(order, one.Kind) - slices.Index(order, other.Kind)
-	})
+	arrange(judge.findings)
 
 	return judge.findings
+}
+
+func arrange(findings []Finding) {
+	order := Kinds()
+	slices.SortStableFunc(findings, func(one, other Finding) int {
+		return slices.Index(order, one.Kind) - slices.Index(order, other.Kind)
+	})
 }
 
 type judge struct {
@@ -94,7 +129,18 @@ func (j *judge) wanted() string {
 
 func (j *judge) place() string { return j.values.Show(&j.way.Place) }
 
-func (j *judge) add(kind Kind, text string) { j.findings = append(j.findings, Finding{kind, text}) }
+func (j *judge) add(kind Kind, text string) {
+	j.findings = append(j.findings, Finding{Kind: kind, Text: text})
+}
+
+// here adds what is wrong with the place where the way ended.
+func (j *judge) here(kind Kind, text string) {
+	j.add(kind, text)
+
+	if len(j.way.Hops) > 0 {
+		j.findings[len(j.findings)-1].Place = j.place()
+	}
+}
 
 func (j *judge) end() {
 	switch j.way.End {
@@ -105,7 +151,7 @@ func (j *judge) end() {
 	case Outside:
 		j.add(Wrong, "goes to "+j.place()+", which is no host of the map and was not followed, expected "+j.wanted())
 	case Broken:
-		j.add(Dead, j.at()+j.way.Last.Broken)
+		j.here(Dead, j.way.Last.Broken)
 	case Failed:
 		j.failed()
 	case Arrived:
@@ -123,25 +169,16 @@ func (j *judge) places() string {
 	return strings.Join(places, ", ")
 }
 
-// at names the place when it is not the old address itself.
-func (j *judge) at() string {
-	if len(j.way.Hops) == 0 {
-		return ""
-	}
-
-	return j.place() + " "
-}
-
 func (j *judge) failed() {
 	failure := j.way.Last.Failure
 
 	switch failure.Kind {
 	case ask.Certificate, ask.NoHost:
-		j.add(Dead, j.at()+"cannot be opened: "+failure.Text)
+		j.here(Dead, "cannot be opened: "+failure.Text)
 	case ask.Private:
-		j.add(Unanswered, j.way.Place.Host()+" "+failure.Text+": name it with --connect to look there")
+		j.here(Unanswered, failure.Text+": name it with --connect to look there")
 	case ask.NoRule, ask.Silent, ask.Limited, ask.GaveUp:
-		j.add(Unanswered, j.at()+"gives no answer: "+failure.Text)
+		j.here(Unanswered, "gives no answer: "+failure.Text)
 	}
 
 	if !j.arrives() && len(j.way.Hops) > 0 {
@@ -158,13 +195,13 @@ func (j *judge) arrived() {
 
 	switch {
 	case hides(status):
-		j.add(Unanswered, j.at()+"answers "+strconv.Itoa(status)+", so the page was not seen")
+		j.here(Unanswered, "answers "+strconv.Itoa(status)+", so the page was not seen")
 	case j.want.Gone != 0:
 		j.gone(status)
 
 		return
 	case status != http.StatusOK:
-		j.add(Dead, j.at()+"answers "+strconv.Itoa(status))
+		j.here(Dead, "answers "+strconv.Itoa(status))
 	}
 
 	j.compare(status)
@@ -178,19 +215,71 @@ func hides(status int) bool {
 }
 
 func (j *judge) compare(status int) {
-	switch {
-	case len(j.way.Hops) == 0 && !j.arrives():
-		if status == http.StatusOK {
-			j.add(Unmoved, "answers itself, expected a redirect to "+j.wanted())
+	if j.arrives() {
+		if wanted := j.want.New.Fragment(); wanted != "" && j.way.Place.Fragment() != wanted {
+			j.add(Wrong, "loses the place in the page: expected #"+wanted+" at the end")
 		}
-	case !j.arrives() && j.differsBySlash():
+
+		if status == http.StatusOK {
+			j.reads()
+		}
+
+		return
+	}
+
+	switch {
+	case len(j.way.Hops) > 0 && j.differsBySlash():
 		j.add(Slash, "goes to "+j.place()+", expected "+j.wanted())
-	case !j.arrives():
+	case len(j.way.Hops) > 0:
 		j.add(Wrong, "goes to "+j.place()+", expected "+j.wanted())
-	case j.want.New.Fragment() != "" && j.way.Place.Fragment() != j.want.New.Fragment():
-		j.add(Wrong, "loses the place in the page: expected #"+j.want.New.Fragment()+" at the end")
+	case status == http.StatusOK:
+		j.unmoved()
 	}
 }
+
+func (j *judge) unmoved() {
+	switch page := j.way.Last.Page; {
+	case page.Block != "":
+		j.add(Unanswered, "shows a page for robots or a closed site, "+quote(page.Block))
+	case page.Refresh != nil:
+		j.add(Unmoved, "answers with a page that sends visitors on to "+j.values.Show(page.Refresh)+", which is no redirect")
+	default:
+		j.add(Unmoved, "answers itself, expected a redirect to "+j.wanted())
+	}
+}
+
+func (j *judge) reads() {
+	page := j.way.Last.Page
+
+	if page.Refresh != nil {
+		j.here(Refresh, "sends its visitors on to "+j.values.Show(page.Refresh))
+	}
+
+	for index := range page.Canonical {
+		j.here(Canonical, "calls "+j.values.Show(&page.Canonical[index])+" the original")
+	}
+
+	if page.NoIndex != "" {
+		j.here(NoIndex, "is kept out of search engines by "+page.NoIndex)
+	}
+
+	switch {
+	case page.Block != "":
+		j.here(Unanswered, "shows a page for robots or a closed site, "+quote(page.Block))
+	case page.Error != "":
+		j.here(SoftError, "answers 200 and calls itself "+quote(page.Error))
+	case page.Unlike:
+		j.here(SoftError, "is a web page and not the file that its name promises")
+	case page.Empty:
+		j.here(Empty, "shows nothing without JavaScript")
+	}
+
+	if page.Cut {
+		j.here(Unanswered, "is too long or too deep to be read whole")
+	}
+}
+
+func quote(text string) string { return "\"" + text + "\"" }
 
 func (j *judge) gone(status int) {
 	switch {
@@ -200,7 +289,7 @@ func (j *judge) gone(status int) {
 	case status == http.StatusOK:
 		j.add(Wrong, "goes to "+j.place()+", expected "+j.wanted())
 	default:
-		j.add(Dead, j.at()+"answers "+strconv.Itoa(status)+", expected "+j.wanted())
+		j.here(Dead, "answers "+strconv.Itoa(status)+", expected "+j.wanted())
 	}
 }
 
@@ -223,12 +312,11 @@ func (j *judge) hops() {
 			continue
 		}
 
-		from := ""
-		if index > 0 {
-			from = j.values.Show(&hop.From) + " "
-		}
+		j.add(Temporary, "answers "+strconv.Itoa(hop.Status)+", expected 301 or 308")
 
-		j.add(Temporary, from+"answers "+strconv.Itoa(hop.Status)+", expected 301 or 308")
+		if index > 0 {
+			j.findings[len(j.findings)-1].Place = j.values.Show(&hop.From)
+		}
 	}
 }
 

@@ -35,8 +35,10 @@ func moved(writer http.ResponseWriter, request *http.Request) {
 		fake.Redirect(writer, http.StatusMovedPermanently, "https://"+newHost+"/new"+request.URL.Path)
 	case "/busy":
 		writer.WriteHeader(http.StatusForbidden)
+	case "/new/a", "/new/b":
+		fake.Page(writer, "<title>"+request.URL.Path+"</title>", "All about "+request.URL.Path)
 	default:
-		fake.Page(writer, "<title>"+request.URL.Path+"</title>", request.URL.Path)
+		writer.WriteHeader(http.StatusNotFound)
 	}
 }
 

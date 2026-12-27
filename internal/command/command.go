@@ -12,6 +12,7 @@ import (
 
 	"github.com/umpty/redirproof/internal/address"
 	"github.com/umpty/redirproof/internal/ask"
+	"github.com/umpty/redirproof/internal/look"
 )
 
 // Name is a command of the program.
@@ -68,6 +69,7 @@ var (
 	errRange     = errors.New("is not a whole number in the range")
 	errSite      = errors.New("is not a site such as https://www.example.com")
 	errHost      = errors.New("is not the name of a host")
+	errAllow     = errors.New("is none of the kinds that can be let through")
 	errAgent     = errors.New("may only hold visible ASCII characters")
 	errShell     = errors.New("give bash, zsh or fish")
 )
@@ -86,6 +88,8 @@ type Input struct {
 	Agent string
 	// Connect says which hosts are somewhere else.
 	Connect []ask.Connect
+	// Allow are the kinds of findings that are let through.
+	Allow []look.Kind
 	// Hosts may be asked too.
 	Hosts []string
 	// Rate is the number of requests a second.
@@ -153,6 +157,7 @@ func options() []option {
 			text(func(input *Input) *string { return &input.CA }),
 		},
 		{"host", "", "name", "also follow redirects over this host, can be repeated", check, setHost},
+		{"allow", "", "kind", "let findings of this kind through and only count them, can be repeated: " + allowable(), check, setAllow},
 		{"redirects", "", number, "how many redirects are allowed on the way (default 1)", check, setRedirects},
 		{"rate", "", number, "requests a second, for all hosts together (default 5)", check, setRate},
 		{"parallel", "", number, "requests at the same time (default 4)", check, setParallel},
@@ -245,6 +250,25 @@ func setHost(input *Input, value string) error {
 	}
 
 	input.Hosts = append(input.Hosts, host.Host())
+
+	return nil
+}
+
+func allowable() string {
+	names := make([]string, 0, len(look.Allowable()))
+	for _, kind := range look.Allowable() {
+		names = append(names, string(kind))
+	}
+
+	return strings.Join(names, ", ")
+}
+
+func setAllow(input *Input, value string) error {
+	if !slices.Contains(look.Allowable(), look.Kind(value)) {
+		return fmt.Errorf("%q %w: %s", value, errAllow, allowable())
+	}
+
+	input.Allow = append(input.Allow, look.Kind(value))
 
 	return nil
 }

@@ -457,6 +457,11 @@ func (a *Address) URL() (*url.URL, error) {
 	}, nil
 }
 
+// With is another address on the same host. The path and the query have to be parts of an address already.
+func (a *Address) With(path, query string) Address {
+	return Address{scheme: a.scheme, host: a.host, port: a.port, path: path, query: query, hasQuery: query != ""}
+}
+
 // Slash is the same address with a slash at the end when it has none, and without it when it has one.
 func (a *Address) Slash() (Address, bool) {
 	other := *a

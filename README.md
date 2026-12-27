@@ -48,7 +48,15 @@ chain            31
 35 of 1,188 addresses are not right
 ```
 
-An address is right when one permanent redirect leads to the new address and that answers 200. `redirproof help check` lists every kind of finding and every option.
+An address is right when one permanent redirect leads to the new address, and that answers 200 with a page that is really there. So it reads the page at the end too, and finds:
+
+- error pages, robot checks and closed sites that answer 200. It asks for an address that does not exist in each part of the new site, to know what that looks like
+- one page under many addresses, such as the start page for everything
+- `noindex`, a canonical address that points elsewhere, and a page that sends its visitors on
+
+JavaScript is never run. A page that is empty without it is reported, and a page that sends its visitors on with it is not noticed.
+
+`redirproof help check` lists every kind of finding and every option. A server for tests usually keeps search engines out: `--allow noindex` lets that through and counts it.
 
 Before the move, with the real names on a server that is not public yet:
 

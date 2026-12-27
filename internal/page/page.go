@@ -67,13 +67,13 @@ type Page struct {
 	Block string `json:"block,omitzero"`
 	// Canonical are the addresses that the page calls the original, when they are not its own.
 	Canonical []address.Address `json:"canonical,omitzero"`
-	// Sketch is a picture of the words, to compare pages that are new in part each time.
+	// Sketch is a picture of the words outside the navigation, to compare pages that are new in part each time.
 	Sketch Sketch `json:"sketch,omitzero"`
+	// Prose is a picture of the words that are in no link and no list either, and Words is how many those are.
+	Prose Sketch `json:"prose,omitzero"`
+	Words int    `json:"words,omitzero"`
 	// NoScript tells that only a visitor without JavaScript is sent on by Refresh.
 	NoScript bool `json:"noscript,omitzero"`
-	// Named tells that the headline has a word of the address in it, as a page about one thing has. A headline with the
-	// whole path in it is that of an error page.
-	Named bool `json:"named,omitzero"`
 	// Text is the sum of all that can be read, or of the start of a file that is no page.
 	Text Sum `json:"text,omitzero"`
 	// Shape is the sum of the text without what may differ on an error page: numbers, dates, tokens, and words of the address.
@@ -105,6 +105,8 @@ type reader struct {
 	page     *Page
 	base     *address.Address
 	text     strings.Builder
+	body     strings.Builder
+	prose    strings.Builder
 	lower    []string
 	pictures bool
 }
@@ -274,7 +276,7 @@ func (r *reader) walk(root *html.Node) {
 // visit takes what matters from a node, and tells whether to look inside.
 func (r *reader) visit(node *html.Node) bool {
 	if node.Type == html.TextNode {
-		r.text.WriteString(node.Data + " ")
+		r.write(node)
 
 		return false
 	}
@@ -298,6 +300,29 @@ func (r *reader) visit(node *html.Node) bool {
 	r.words(node)
 
 	return !slices.Contains([]atom.Atom{atom.Script, atom.Style, atom.Template, atom.Title}, node.DataAtom)
+}
+
+// write keeps a text, and also apart when it belongs to the page itself and not to the frame around it.
+func (r *reader) write(node *html.Node) {
+	text := node.Data + " "
+	r.text.WriteString(text)
+
+	inList := false
+
+	for parent := range node.Ancestors() {
+		switch parent.DataAtom { //nolint:exhaustive // the others hold text of the page
+		case atom.Nav, atom.Header, atom.Footer, atom.Select, atom.Button, atom.H1:
+			return
+		case atom.A, atom.Li:
+			inList = true
+		}
+	}
+
+	r.body.WriteString(text)
+
+	if !inList {
+		r.prose.WriteString(text)
+	}
 }
 
 func (r *reader) words(node *html.Node) {
@@ -485,11 +510,11 @@ func (r *reader) finish() {
 
 	r.page.Text = sha256.Sum256([]byte(whole))
 	own := ownWords(r.at)
-	left := lasting(whole, own)
-	r.page.Shape = sumOf(left)
-	r.page.Sketch = draw(left)
+	prose := lasting(r.prose.String(), own)
+	r.page.Shape = sumOf(lasting(whole, own))
+	r.page.Sketch = draw(lasting(r.body.String(), own))
+	r.page.Prose, r.page.Words = draw(prose), len(prose)
 	r.page.Empty = len(words) == 0 && !r.pictures
-	r.page.Named = r.isNamed()
 
 	for _, line := range []string{r.page.Title, r.page.Headline} {
 		if r.page.Error == "" && saysMissing(line, own) {
@@ -516,21 +541,6 @@ func (r *reader) smaller() {
 	}
 }
 
-func (r *reader) isNamed() bool {
-	name := r.page.Headline
-	if name == "" {
-		name = r.page.Title
-	}
-
-	if whole := strings.TrimSuffix(r.at.Path(), "/"); whole != "" && strings.Contains(strings.ToLower(name), strings.ToLower(whole)) {
-		return false
-	}
-
-	own := lastWords(r.at)
-
-	return slices.ContainsFunc(split(name), func(word string) bool { return own[word] })
-}
-
 // lasting are the words of a text without what an error page repeats, counts or makes up.
 func lasting(text string, own map[string]bool) []string {
 	const token = 24
@@ -545,16 +555,6 @@ func isASCII(word string) bool {
 }
 
 func sumOf(words []string) Sum { return sha256.Sum256([]byte(strings.Join(words, " "))) }
-
-// lastWords are the words of the last part of a path, or of the query when there is one.
-func lastWords(at *address.Address) map[string]bool {
-	last := at.With("/" + path.Base(at.Path()))
-	if _, asks := at.Query(); asks {
-		last = last.With("/")
-	}
-
-	return ownWords(&last)
-}
 
 func ownWords(at *address.Address) map[string]bool {
 	query, _ := at.Query()

@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"golang.org/x/net/html/charset"
 	"golang.org/x/text/encoding"
@@ -40,11 +41,13 @@ var (
 	errIndex  = errors.New("is an index of sitemaps: give the sitemaps that it names, each with --known")
 	errXML    = errors.New("is XML, and no sitemap")
 	errJSON   = errors.New("holds JSON, which is not read: give a sitemap, an access log in the usual format, or a list with one address on each line")
-	errFields = errors.New("is a log with a line of field names, which is not read: give an access log in the usual format of Apache and nginx, or a list")
-	errTable  = errors.New("is a table: give a list with one address on each line")
-	errEmpty  = errors.New("holds no addresses")
-	errMany   = errors.New("holds more than 2,000,000 different addresses")
-	errSite   = errors.New("holds addresses without a site: give it with --old")
+	errFields = errors.New("is a log with a line of field names, as IIS and CloudFront write it, which is not read: give an access log in the usual format of Apache and nginx, or a list")
+	errTable  = errors.New("is a table: give a list with nothing but one address on each line. When a comma or a semicolon is part of the addresses, write it as %2C or %3B")
+	errLoad   = errors.New("is a log of a load balancer of AWS, which is not read, because it names the request in another place than Apache and nginx do: " +
+		"give a list with the addresses, one on each line")
+	errEmpty = errors.New("holds no addresses")
+	errMany  = errors.New("holds more than 2,000,000 different addresses")
+	errSite  = errors.New("holds addresses without a site: give it with --old")
 )
 
 // Entry is a known address that is not in the map.
@@ -132,9 +135,9 @@ func (f *Finder) Read(name string, from io.Reader) error {
 		return err
 	}
 
-	start, err := reader.Peek(head)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return fmt.Errorf("read: %w", err)
+	reader, start, err := peek(reader)
+	if err != nil {
+		return err
 	}
 
 	count := &counter{file: name}
@@ -181,6 +184,35 @@ func unpack(from io.Reader) (*bufio.Reader, error) {
 	return bufio.NewReaderSize(transform.NewReader(reader, unicode.BOMOverride(encoding.Nop.NewDecoder())), head), nil
 }
 
+// peek looks at the start of a file. Old programs on a Mac end a line with a sign that nobody else uses for that.
+func peek(reader *bufio.Reader) (from *bufio.Reader, start []byte, err error) {
+	start, err = reader.Peek(head)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, nil, fmt.Errorf("read: %w", err)
+	}
+
+	if bytes.Contains(start, []byte("\r")) && !bytes.Contains(start, []byte("\n")) {
+		return bufio.NewReaderSize(&unixLines{reader}, head), bytes.ReplaceAll(start, []byte("\r"), []byte("\n")), nil
+	}
+
+	return reader, start, nil
+}
+
+// unixLines reads a file with the line ends of old Mac programs.
+type unixLines struct{ from io.Reader }
+
+func (u *unixLines) Read(into []byte) (int, error) {
+	count, err := u.from.Read(into)
+
+	for index := range count {
+		if into[index] == '\r' {
+			into[index] = '\n'
+		}
+	}
+
+	return count, err //nolint:wrapcheck // it is a reader in between
+}
+
 // isOther knows files that hold addresses in a way that is not read.
 func isOther(start []byte) error {
 	switch {
@@ -188,6 +220,8 @@ func isOther(start []byte) error {
 		return errJSON
 	case bytes.HasPrefix(start, []byte("#")) && bytes.Contains(start, []byte("#Fields:")):
 		return errFields
+	case isLoad(start):
+		return errLoad
 	case isTable(start):
 		return errTable
 	default:
@@ -195,21 +229,63 @@ func isOther(start []byte) error {
 	}
 }
 
-// isWhole tells whether every line was taken as it stands.
-// isTable knows an export with more columns: the first line has names in it, or an address with something behind it.
-func isTable(start []byte) bool {
-	line, _, _ := strings.Cut(string(start), "\n")
-	line = strings.TrimSpace(line)
-
-	if strings.HasPrefix(line, "#") || strings.Contains(line, `" `) {
-		return false
-	}
-
-	cells := strings.FieldsFunc(line, func(letter rune) bool { return letter == ',' || letter == ';' || letter == '\t' })
-
-	return len(cells) > 1 && (strings.Contains(line, "\t") || !strings.Contains(cells[0], "/") || strings.Contains(cells[1], "://"))
+// isLoad knows the logs of the load balancers of AWS: a kind, a moment and the name of the balancer, or the last two only.
+func isLoad(start []byte) bool {
+	return regexp.MustCompile(`^((https?|h2|grpcs?|wss?|tls) )?\d{4}-\d\d-\d\dT[\d:.]+Z \S+ [\d.a-f:]+:\d+ `).Match(start)
 }
 
+// isTable knows an export with more columns: the first line has names in it, or every line has something behind the address
+// that is no part of one.
+func isTable(start []byte) bool {
+	lines := strings.Split(strings.TrimSpace(string(start)), "\n")
+	if len(lines) > 1 && len(start) >= head-len(utf8Mark)-1 {
+		// The last one can be half.
+		lines = lines[:len(lines)-1]
+	}
+
+	first, tables, others := "", 0, 0
+
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+
+		switch {
+		case line == "", strings.HasPrefix(line, "#"), mayHaveComma(line):
+			continue
+		case hasMore().MatchString(line):
+			tables++
+		default:
+			others++
+		}
+
+		if first == "" {
+			first = line
+		}
+	}
+
+	return tables > 0 && others == 0 || hasNames(first)
+}
+
+// mayHaveComma tells whether an address has a query, because commas are usual in one.
+func mayHaveComma(line string) bool {
+	comma := strings.IndexAny(line, ",;")
+
+	return comma >= 0 && strings.Contains(line[:comma], "?")
+}
+
+func hasNames(line string) bool {
+	cells := strings.FieldsFunc(line, func(letter rune) bool { return letter == ',' || letter == ';' || letter == '\t' })
+
+	return len(cells) > 1 && !strings.Contains(line, `" `) && !strings.Contains(cells[0], "/")
+}
+
+// hasMore finds a second cell behind an address: a number, a text in quotes or with a space in it, or another address.
+//
+//nolint:gochecknoglobals // it never changes
+var hasMore = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^"?(https?:/)?/[^,;\t" ]*("?[,;] *(-?[\d.%]*|".*|https?://.*|/.*|[^,;]* .*|[^./=]*)$|"?\t| +\d+$)`)
+})
+
+// isWhole tells whether every line was taken as it stands.
 func (c *counter) isWhole() bool {
 	return c.errors+c.redirects+c.methods+c.queries+c.comments+c.unread+c.others == 0
 }

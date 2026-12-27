@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -150,10 +151,10 @@ func TestKnowsTwoPagesThatDifferByANumber(t *testing.T) {
 	})
 
 	has(t, check(t, site, "/red-shoe,/red-shoe\n/blue-bag,/blue-bag\n/named,/named\n"), report.Unsettled,
-		"shows the start page", "same-page         2\n", "the same text but for numbers, dates and the words of the address as 1 other")
+		"shows the start page", "same-page         2\n", "2 addresses lead to pages with the same text but for numbers, dates and the words of the address as others, such as")
 }
 
-func TestPassesOverATitleThatIsOnEveryPage(t *testing.T) {
+func TestLetsATitleBeThatIsOnEveryPage(t *testing.T) {
 	t.Parallel()
 
 	site := shop(func(writer http.ResponseWriter, request *http.Request) {
@@ -167,7 +168,7 @@ func TestPassesOverATitleThatIsOnEveryPage(t *testing.T) {
 	})
 
 	has(t, check(t, site, "/red-shoe,/red-shoe\n/blue-bag,/blue-bag\n/green-hat,/green-hat\n", "--quiet"), report.Right,
-		"note: 3 new addresses have the title and headline that are on every page of the site")
+		"note: 3 new addresses have the title and headline of another one, and passed because the text is another one")
 }
 
 func TestLetsAShopOfNumbersBe(t *testing.T) {
@@ -186,7 +187,7 @@ func TestLetsAShopOfNumbersBe(t *testing.T) {
 	})
 
 	has(t, check(t, site, "/item/1,/item/1\n/item/2,/item/2\n/item/3,/item/3\n", "--quiet"), report.Right,
-		"note: 3 new addresses show the same text as another one but for numbers")
+		"note: 3 new addresses differ from another one only in numbers")
 }
 
 // numbered are the addresses /p/1 to /p/count, each to the same one on the new host.
@@ -223,7 +224,7 @@ func TestFindsWhatIsGoneAmongNumbers(t *testing.T) {
 	})
 
 	has(t, check(t, site, numbered("/p/", 100)), report.Unsettled,
-		"ok               90\n", "same-page        10\n", "note: 80 new addresses have the title and headline of another one with another text, and passed")
+		"ok               90\n", "same-page        10\n", "note: 80 new addresses have the title and headline of another one, and passed")
 }
 
 func TestComparesTheTextWhenThereIsNoHeadline(t *testing.T) {
@@ -244,8 +245,8 @@ func TestComparesTheTextWhenThereIsNoHeadline(t *testing.T) {
 
 	const table = "/real1,/real1\n/real2,/real2\n/real3,/real3\n/gone1,/gone1\n/gone2,/gone2\n"
 
-	has(t, check(t, site, table), report.Right, "note: 2 new addresses have the title and headline of another one")
-	has(t, check(t, site, table+"/gone3,/gone3\n"), report.Unsettled, "ok                3\n", "same-page         3\n", "as 2 other new addresses")
+	has(t, check(t, site, table), report.Unsettled, "ok                3\n", "same-page         2\n")
+	has(t, check(t, site, table+"/gone3,/gone3\n"), report.Unsettled, "ok                3\n", "same-page         3\n", "3 addresses lead to pages with the same title and headline and ")
 }
 
 func TestLetsThingsBeThatNameTheirAddress(t *testing.T) {
@@ -291,7 +292,7 @@ func TestLetsThePagesOfAListBe(t *testing.T) {
 		fake.Page(writer, "<title>News</title>", "<h1>News</h1>"+fake.Words(request.URL.Path))
 	})
 
-	has(t, check(t, site, numbered("/news/page/", 20), "--quiet"), report.Right, "note: 20 new addresses have the title and headline of another one")
+	has(t, check(t, site, numbered("/news/page/", 20), "--quiet"), report.Right, "note: 20 new addresses have the title and headline of another one, and passed")
 }
 
 func TestSaysWhatLimitsTheVerdictAlsoWhenQuiet(t *testing.T) {
@@ -444,30 +445,40 @@ func TestLetsAServerLookWhetherCookiesAreKept(t *testing.T) {
 func TestSaysThatItBecameSlower(t *testing.T) {
 	t.Parallel()
 
-	var asked atomic.Int32
+	var (
+		asked atomic.Int32
+		tired sync.Map
+	)
 
-	tired := func(writer http.ResponseWriter, request *http.Request) {
-		if count := asked.Add(1); count > 3 && count < 6 {
-			writer.WriteHeader(http.StatusServiceUnavailable)
+	// Now and then it is too much, and never twice for the same address.
+	site := func(writer http.ResponseWriter, request *http.Request) {
+		if count := asked.Add(1); count%40 == 4 {
+			if _, before := tired.LoadOrStore(request.URL.Path, true); !before {
+				writer.WriteHeader(http.StatusServiceUnavailable)
 
-			return
+				return
+			}
 		}
 
 		moved(writer, request)
 	}
 
 	var table strings.Builder
-	for index := range 60 {
+	for index := range 200 {
 		fmt.Fprintf(&table, "/%d,/new/%d\n", index, index)
 	}
 
-	got := check(t, tired, table.String(), "--rate", "200")
+	got := check(t, site, table.String(), "--rate", "200")
 	has(t, got, report.Right, "note: a server was busy, refused or gave no answer, and the run went down to ")
 
-	for _, text := range []string{" requests a second in place of 200 requests a second, about ", " left\n", "the servers answer well again, so the run goes on with 200 requests"} {
+	for _, text := range []string{" requests a second in place of 200 requests a second, about ", " left at this pace", "redirproof: the run took "} {
 		if !strings.Contains(got.errors, text) {
 			t.Errorf("nothing says %q: %s", text, got.errors)
 		}
+	}
+
+	if count := strings.Count(got.errors, "redirproof: "); count > 3 {
+		t.Errorf("%d lines about the pace: %s", count, got.errors)
 	}
 }
 

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,7 +42,6 @@ var (
 	errTwice    = errors.New("the first line names a column twice")
 	errFields   = errors.New("another number of columns than the first line: put quotes around an address with a comma or a semicolon in it")
 	errNoTarget = errors.New("no new address: give one, or 410 when the page is gone on purpose")
-	errPattern  = errors.New("a pattern and no address, such as /blog/*: write out every address, and a * that is really in one as %2A")
 	errNoSource = errors.New("no old address")
 	errFragment = errors.New("a server never sees what stands behind the #, so it cannot treat this old address in its own way")
 )
@@ -93,10 +91,9 @@ type Sites struct {
 }
 
 type reader struct {
-	pattern *regexp.Regexp
-	sites   Sites
-	sheet   *Sheet
-	first   map[string]*Row
+	sites Sites
+	sheet *Sheet
+	first map[string]*Row
 	// written are the old addresses in the letters of the map.
 	written map[string]bool
 	faults  []string
@@ -123,7 +120,12 @@ func Read(from io.Reader, sites Sites) (*Sheet, error) {
 		return nil, err
 	}
 
-	rows := &reader{sites: sites, sheet: sheet, first: map[string]*Row{}, pattern: patterns(), written: map[string]bool{}}
+	// Old programs on a Mac end a line with a sign that nobody else uses for that.
+	if !bytes.Contains(content, []byte("\n")) {
+		content = bytes.ReplaceAll(content, []byte("\r"), []byte("\n"))
+	}
+
+	rows := &reader{sites: sites, sheet: sheet, first: map[string]*Row{}, written: map[string]bool{}}
 	if err := rows.read(content); err != nil {
 		return nil, err
 	}
@@ -367,8 +369,8 @@ func (r *reader) parse(line int, record []string) (*Row, error) {
 		return nil, errNoTarget
 	}
 
-	if r.pattern.MatchString(old) || r.pattern.MatchString(target) {
-		return nil, errPattern
+	if err := isRule(old, target); err != nil {
+		return nil, err
 	}
 
 	row := &Row{Line: line}
@@ -392,11 +394,6 @@ func (r *reader) parse(line int, record []string) (*Row, error) {
 	}
 
 	return row, nil
-}
-
-// patterns finds the ways in which servers write a rule for many addresses. Asking for such a text would test nothing.
-func patterns() *regexp.Regexp {
-	return regexp.MustCompile(`\*|\$\d|\$\{|/:[A-Za-z_]|\(\.|\(\?|\.\+|\\[dDwWsS./]|\[\^|\[0-9|\[a-z|\{[A-Za-z_]\w*\}|<\w+>|\$$`)
 }
 
 func parse(cell string, site *address.Address, option string) (address.Address, error) {

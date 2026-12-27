@@ -1,2 +1,2 @@
 [files]
-extend-exclude = ["internal/page/missing.txt", "internal/page/testdata/titles.txt", "internal/page/words.go"]
+extend-exclude = ["internal/page/missing.txt", "internal/page/testdata/titles.txt", "internal/page/words.go", "internal/page/name.go"]

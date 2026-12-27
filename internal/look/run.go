@@ -16,9 +16,14 @@ type Result struct {
 	Way *Way
 	// Findings are what is not right, the most serious first.
 	Findings []Finding
+	// Group is what the doubt that a page is the same as others is about, because one line is enough for all of them.
+	Group Group
 	// Allowed are findings that the user decided to let through.
 	Allowed []Finding
 }
+
+// Group names the results that share a doubt, and says what is the same.
+type Group struct{ Name, Head, Text string }
 
 func (r *Result) add(kind Kind, place, text string) {
 	if slices.ContainsFunc(r.Findings, func(one Finding) bool { return one.Kind == kind }) {
@@ -118,7 +123,7 @@ func Again(ctx context.Context, follower *Follower, results []Result, rules *Rul
 	// What was found by comparing with an old answer has to be found again.
 	for index := range results {
 		if result := &results[index]; result.Way != nil {
-			result.Findings = rules.Judge(result.Way, &result.Row.Want)
+			result.Findings, result.Group = rules.Judge(result.Way, &result.Row.Want), Group{}
 		}
 	}
 

@@ -10,7 +10,7 @@ import (
 )
 
 // The titles that the error pages of shops, blogs and other systems carry, in their translations. Each line is a language and
-// groups with + between them. A title is one when it has a phrase from every group.
+// groups with + between them. A title is one when it has a phrase from every group. Behind a stem stand its endings.
 //
 //go:embed missing.txt
 var missing string
@@ -25,8 +25,14 @@ var phrases = sync.OnceValue(func() [][][]string {
 		_, text, _ := strings.Cut(strings.TrimSpace(line), " ")
 
 		var groups [][]string
+
 		for group := range strings.SplitSeq(text, " + ") {
-			groups = append(groups, strings.Split(group, "|"))
+			var all []string
+			for phrase := range strings.SplitSeq(group, "|") {
+				all = append(all, inflect(phrase)...)
+			}
+
+			groups = append(groups, all)
 		}
 
 		rules = append(rules, groups)
@@ -35,15 +41,29 @@ var phrases = sync.OnceValue(func() [][][]string {
 	return rules
 })
 
+// inflect writes out a stem with its endings: page(,s) is page and pages.
+func inflect(phrase string) []string {
+	stem, rest, found := strings.Cut(phrase, "(")
+	if !found {
+		return []string{plainly(phrase)}
+	}
+
+	endings, behind, _ := strings.Cut(rest, ")")
+
+	var all []string
+
+	for ending := range strings.SplitSeq(endings, ",") {
+		for _, tail := range inflect("." + behind) {
+			all = append(all, plainly(stem+ending+tail[1:]))
+		}
+	}
+
+	return all
+}
+
 // saysMissing tells whether a title is that of an error page. A number that is in the address too says nothing.
 func saysMissing(title string, own map[string]bool) bool {
-	return saysSo(title) || containsAny(plainly(title), []string{
-		"not found", "cannot be found", "can't be found", "no longer available", "no longer exists", "does not exist", "doesn't exist",
-		"nicht gefunden", "existiert nicht", "niet gevonden", "bestaat niet", "introuvable", "n'existe pas", "no encontrad", "no existe",
-		"non trovat", "non esiste", "inesistente", "n\u00e3o encontrad", "nie znaleziono", "nie istnieje", "hittades inte", "finns inte",
-		"ikke fundet", "ikke funnet", "nenalezen", "bulunamad\u0131", "\u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d",
-		"\u898b\u3064\u304b\u308a\u307e\u305b\u3093", "\u4e0d\u5b58\u5728", "\u627e\u4e0d\u5230",
-	}) || saysNumber(title, "404", own) || saysNumber(title, "410", own)
+	return saysSo(title) || saysNumber(title, "404", own) || saysNumber(title, "410", own)
 }
 
 // saysSo looks for a whole sentence, such as that a page does not exist.
@@ -60,32 +80,47 @@ func plainly(title string) string {
 	return strings.Join(strings.Fields(strings.NewReplacer("\u2019", "'", "\u2018", "'", "`", "'").Replace(strings.ToLower(title))), " ")
 }
 
-// containsPhrase looks for a phrase that begins where a word begins. Writing without spaces has no such places.
+// containsPhrase looks for a phrase of whole words.
 func containsPhrase(title string, group []string) bool {
 	return slices.ContainsFunc(group, func(phrase string) bool {
-		phrase = plainly(phrase)
-
 		for from := 0; ; {
 			place := strings.Index(title[from:], phrase)
 			if place < 0 {
 				return false
 			}
 
-			before, _ := utf8.DecodeLastRuneInString(title[:from+place])
-			if first, _ := utf8.DecodeRuneInString(phrase); !unicode.IsLetter(before) || !spaced(first) {
+			if begins(title[:from+place], phrase) && ends(title[from+place+len(phrase):], phrase) {
 				return true
 			}
 
-			from += place + len(phrase)
+			_, first := utf8.DecodeRuneInString(phrase)
+			from += place + first
 		}
 	})
 }
 
-// spaced tells whether a letter is from a writing that has spaces between its words. In Arabic and Hebrew small words are
-// written against the next one.
-func spaced(letter rune) bool {
-	return !unicode.In(letter, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul, unicode.Thai, unicode.Arabic, unicode.Hebrew)
+// begins tells whether a phrase stands at the start of a word. Arabic and Hebrew write small words such as "the" and "and"
+// against the next one.
+func begins(before, phrase string) bool {
+	const small = 3
+
+	first, _ := utf8.DecodeRuneInString(phrase)
+	attached := []rune(before[strings.LastIndexFunc(before, isNoLetter)+1:])
+
+	return unicode.In(first, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai) || len(attached) == 0 ||
+		unicode.In(first, unicode.Arabic, unicode.Hebrew) && len(attached) <= small
 }
+
+// ends tells whether a phrase stands at the end of a word. Korean writes its endings against the word, and Chinese, Japanese
+// and Thai have no spaces.
+func ends(behind, phrase string) bool {
+	last, _ := utf8.DecodeLastRuneInString(phrase)
+	next, _ := utf8.DecodeRuneInString(behind)
+
+	return behind == "" || isNoLetter(next) || unicode.In(last, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai, unicode.Hangul)
+}
+
+func isNoLetter(letter rune) bool { return !unicode.IsLetter(letter) && !unicode.IsMark(letter) }
 
 // saysNumber knows "404", "Error 404" and "404 - Shop", and leaves the Peugeot 404 alone.
 func saysNumber(title, number string, own map[string]bool) bool {
@@ -117,14 +152,10 @@ func saysBlocked(title string) bool {
 			"security check", "too many requests", "429 too many requests", "rate limit exceeded", "service unavailable",
 			"503 service unavailable", "under maintenance", "site under maintenance", "maintenance mode", "robot check",
 		}, strings.Trim(part, " .!\u2026"))
-	}) || containsAny(title, []string{
+	}) || containsPhrase(title, []string{
 		"access to this page has been denied", "are you a robot", "are you human", "human verification", "verify you are human", "bot verification",
 		"pardon our interruption", "checking your browser", "ddos-guard", "temporarily unavailable", "is under maintenance",
 	})
-}
-
-func containsAny(text string, words []string) bool {
-	return slices.ContainsFunc(words, func(word string) bool { return strings.Contains(text, word) })
 }
 
 // dates are the names of months and days, and what belongs to a time. Such words change by themselves.

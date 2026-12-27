@@ -1,45 +1,56 @@
-en page|product|item|article|content|url|address|link|post + not found|cannot be found|can't be found|could not be found|couldn't be found|not be found|isn't available|is not available|not available|unavailable|no longer available|no longer exists|does not exist|doesn't exist|has been removed|has been deleted|is gone
+en page(,s)|product(,s)|item(,s)|article(,s)|content|url|address|link|post + not found|cannot be found|can't be found|could not be found|couldn't be found|not be found|isn't available|is not available|not available|unavailable|no longer available|no longer exists|does not exist|doesn't exist|has been removed|has been deleted|is gone
 en not found + 404|oops|sorry|whoops|uh oh|error
 en nothing here|nothing was found|no such page|page missing|we can't find|we couldn't find|we could not find|cannot find|couldn't find
-de seite|artikel|produkt|angebot|inhalt|beitrag|adresse|url + nicht + gefunden|vorhanden|verfügbar|existiert|gibt es|gibt's|auffindbar|erreichbar|existent|finden
-de seite fehlt|seite wurde gelöscht|seite wurde entfernt|nichts gefunden
-nl pagina|product|artikel|bericht|adres|url + niet|bestaat geen + gevonden|bestaat|beschikbaar|vinden|aanwezig
-nl niets gevonden|pagina ontbreekt|pagina is verwijderd
-fr page|produit|article|contenu|adresse|url + introuvable|n'existe|n’existe|pas été trouvé|non trouvé|pas trouvé|pas pu être trouvé|indisponible|inexistant|plus disponible|pas disponible|pas retrouvé|supprimé
-es página|pagina|producto|artículo|contenido|dirección|url + no encontrad|no se encontró|no se encuentra|no se ha encontrado|no existe|no disponible|no está disponible|ya no está|inexistente|no pudo encontrarse|eliminad
-es no se encontró nada|no hemos encontrado|no podemos encontrar
-ca pàgina|producte + no s'ha trobat|no trobada|no existeix|no disponible
-pt página|pagina|produto|artigo|conteúdo|endereço|url + não encontrad|não foi encontrad|não existe|não disponível|não está disponível|indisponível|inexistente|nao encontrad|removid
-it pagina|prodotto|articolo|contenuto|indirizzo|url + non trovat|non è stata trovat|non è stato trovat|non esiste|inesistente|non disponibile|non più disponibile|rimoss
-ro pagin|produs + nu a fost găsit|nu există|inexistent|negăsit|nu este disponibil|nu a putut fi găsit|indisponibil
-pl stron|produkt|artykuł + nie znalezion|nie została znalezion|nie została odnalezion|nie istnieje|nie odnalezion|niedostępn
-pl nie znaleziono|brak strony|brak takiej strony
-cs stránk|produkt|článek + nenalezen|nebyla nalezen|nebyl nalezen|neexistuje|není k dispozici|nelze najít
-sk stránk|produkt|článok + nenašl|nebola nájden|neexistuje|nie je k dispozícii|nenájden
-sl stran|izdelek + ni mogoče najti|ni bila najden|ne obstaja|ni najden
-hr stranic|proizvod + nije pronađen|ne postoji|nije dostupn|nije nađen
-sr страниц|производ + није пронађен|не постоји
-hu oldal|termék + nem található|nem találjuk|nem találtuk|nem létezik|nem elérhető
-sv sida|sidan|produkt + hittades inte|kunde inte hittas|finns inte|saknas|kan inte hittas|inte hittad|existerar inte
-da side|siden|produkt + ikke fundet|findes ikke|blev ikke fundet|kunne ikke findes|eksisterer ikke|ikke tilgængelig
-nb side|siden|produkt + ikke funnet|finnes ikke|ble ikke funnet|kunne ikke bli funnet|eksisterer ikke|ikke tilgjengelig
-fi sivu|tuote + ei löyty|ei löydy|ei ole olemassa|ei ole saatavilla
-et leht|lehte|toode + ei leitud|ei eksisteeri|puudub
-lv lapa|produkts + nav atrast|neeksistē|netika atrast
-lt puslapis|puslapio|prekė + nerast|neegzistuoja|nėra
-el σελίδα|προϊόν + δεν βρέθηκε|δεν υπάρχει|δεν είναι διαθέσιμ|δε βρέθηκε
-tr sayfa|ürün + bulunamadı|bulunamıyor|bulunmuyor|mevcut değil|yok|kaldırıl
-ru страниц|товар|статья|запис + не найден|не существует|не обнаружен|недоступн|удален|удалён|нет
-uk сторінк|товар|стаття + не знайден|не існує|недоступн|видален|немає
-bg страница|продукт + не е открит|не е намерен|не съществува|не може да бъде намерен
+en not found|cannot be found|can't be found|no longer available|no longer exists|does not exist|doesn't exist
+de seite(,n)|artikel|produkt(,e)|angebot(,e)|inhalt(,e)|beitrag|adresse|url + nicht + gefunden|vorhanden|verfügbar|existiert|gibt es|gibt's|auffindbar|erreichbar|existent|finden
+de seite fehlt|seite wurde gelöscht|seite wurde entfernt|nichts gefunden|nicht gefunden|existiert nicht
+nl pagina(,'s)|product(,en)|artikel(,en)|bericht|adres|url + niet|bestaat geen + gevonden|bestaat|beschikbaar|vinden|aanwezig
+nl niets gevonden|niet gevonden|bestaat niet|pagina ontbreekt|pagina is verwijderd
+fr page(,s)|produit(,s)|article(,s)|contenu|adresse|url + introuvable(,s)|n'existe|été trouvé(,e,s,es)|non trouvé(,e,s,es)|pas trouvé(,e,s,es)|pu être trouvé(,e,s,es)|indisponible(,s)|inexistant(,e,s,es)|plus disponible(,s)|pas disponible(,s)|pas retrouvé(,e)|supprimé(,e,s,es)
+fr introuvable(,s)|n'existe pas|n'existe plus
+es página(,s)|pagina(,s)|producto(,s)|artículo(,s)|contenido|dirección|url + no encontrad(o,a,os,as)|no se encontró|no se encuentra|no se ha encontrado|no existe|no disponible(,s)|no está disponible|ya no está|inexistente|no pudo encontrarse|eliminad(o,a,os,as)
+es no se encontró nada|no hemos encontrado|no podemos encontrar|no encontrad(o,a,os,as)|no existe
+ca pàgina|producte + no s'ha trobat|no trobad(a,es)|no trobat|no existeix|no disponible
+pt página(,s)|pagina(,s)|produto(,s)|artigo(,s)|conteúdo|endereço|url + não encontrad(o,a,os,as)|não foi encontrad(o,a)|não existe|não disponível|não está disponível|indisponíve(l,is)|inexistente|nao encontrad(o,a)|removid(o,a)
+pt não encontrad(o,a,os,as)
+it pagina|pagine|prodott(o,i)|articol(o,i)|contenut(o,i)|indirizzo|url + non trovat(o,a,i,e)|non è stata trovata|non è stato trovato|non esiste|inesistente|non disponibil(e,i)|non più disponibil(e,i)|rimoss(o,a,i,e)
+it non trovat(o,a,i,e)|non esiste|inesistente
+ro pagin(a,ă,i,ile)|produs(,ul,ele) + nu a fost găsit(,ă)|nu există|inexistent(,ă)|negăsit(,ă)|nu este disponibil(,ă)|nu a putut fi găsit(,ă)|indisponibil(,ă)
+pl stron(a,y,ę,ie)|produkt(,u,y)|artykuł(,u,y) + nie znalezion(o,a,y)|nie zosta(ła,ł,ło) znalezion(a,y,o)|nie została odnaleziona|nie istnieje|nie odnaleziono|niedostępn(a,y,e)
+pl nie znaleziono|nie istnieje|brak strony|brak takiej strony
+cs stránk(a,y,u)|produkt(,y)|článek + nenalezen(,a,o,y)|nebyla nalezena|nebyl nalezen|neexistuje|není k dispozici|nelze najít
+cs nenalezen(,a,o,y)
+sk stránk(a,y,u)|produkt(,y)|článok + nenašl(a,i,o)|nenašiel|nebola nájdená|neexistuje|nie je k dispozícii|nenájden(ý,á,é)
+sl stran(,i)|izdel(ek,ka) + ni mogoče najti|ni bila najdena|ne obstaja|ni najden(,a,o)
+hr stranic(a,e,u)|proizvod(,i) + nije pronađen(,a,o)|ne postoji|nije dostup(an,na,no)|nije nađen(,a,o)
+sr страниц(а,е,у)|производ + није пронађен(,а,о)|не постоји
+hu oldal(,t)|termék(,et) + nem található(,ak)|nem találjuk|nem találtuk|nem létezik|nem elérhető
+sv sida|sidan|produkt(,en) + hittades inte|kunde inte hittas|finns inte|saknas|kan inte hittas|inte hittad|existerar inte
+sv hittades inte|finns inte
+da side|siden|produkt(,et) + ikke fundet|findes ikke|blev ikke fundet|kunne ikke findes|eksisterer ikke|ikke tilgængelig
+da ikke fundet
+nb side|siden|produkt(,et) + ikke funnet|finnes ikke|ble ikke funnet|kunne ikke bli funnet|eksisterer ikke|ikke tilgjengelig
+nb ikke funnet
+fi sivu(,a)|tuote(,tta) + ei löyty(nyt,ny)|ei löydy|ei ole olemassa|ei ole saatavilla
+et leht(,e)|toode(,t) + ei leitud|ei eksisteeri|puudub
+lv lapa|produkts + nav atrast(a,s)|neeksistē|netika atrast(a,s)
+lt puslapis|puslapio|prekė + nerast(as,a,i)|neegzistuoja|nėra
+el σελίδα|προϊόν + δεν βρέθηκε|δεν υπάρχει|δεν είναι διαθέσιμ(η,ο,α)|δε βρέθηκε
+tr sayfa(,sı,yı,ya,nız)|ürün(,ü,ler) + bulunamadı|bulunamıyor|bulunmuyor|mevcut değil(,dir)|yok|yoktur|kaldırıl(dı,mış,mıştır)
+tr bulunamadı
+ru страниц(а,ы,у,е)|товар(,а,ы,ов)|статья|статьи|запис(ь,и) + не найден(,а,о,ы)|не существует|не обнаружен(,а,о,ы)|недоступ(ен,на,но,ны)|удален(,а,о,ы)|удалён|нет
+ru не найден(,а,о,ы)
+uk сторінк(а,и,у)|товар(,у,и)|стаття + не знайден(о,а,ий,і)|не існує|недоступн(а,ий,е,і)|видален(о,а,ий)|немає
+bg страница(,та)|продукт(,ът,а) + не е открит(,а,о)|не е намерен(,а,о)|не съществува|не може да бъде намерен(,а,о)
 ja ページ|商品|記事|お探し + 見つかりません|見つかりませんでした|存在しません|存在しない|ありません|ございません|削除され|見つからない
+ja 見つかりません
 zh 页面|頁面|网页|網頁|商品|文章|内容|內容 + 找不到|未找到|不存在|没有找到|沒有找到|无法找到|無法找到|已删除|已刪除|已下架|不見了|不见了
-zh 找不到页面|找不到頁面|找不到网页|找不到網頁|未找到页面
+zh 找不到页面|找不到頁面|找不到网页|找不到網頁|未找到页面|找不到|不存在
 ko 페이지|상품|문서|게시물 + 찾을 수 없|찾을수 없|존재하지 않|없습니다|삭제되
-ar صفحة|الصفحة|المنتج|المقال + غير موجود|لم يتم العثور|تعذر العثور|لا توجد|غير متاح|غير متوفر|لم يعد|لا يمكن العثور
+ar صفحة|المنتج|المقال + غير موجود(,ة)|لم يتم العثور|تعذر العثور|لا توجد|غير متاح(,ة)|غير متوفر(,ة)|لم يعد|لا يمكن العثور
 ar لا شيء هنا|لم يتم إيجاد|لا توجد صفحة
 fa صفحه|محصول + یافت نشد|پیدا نشد|وجود ندارد|موجود نیست
-he דף|הדף|עמוד|העמוד|מוצר + לא נמצא|לא קיים|אינו קיים|לא נמצאה
+he דף|עמוד|מוצר + לא נמצא(,ה)|לא קיים|אינו קיים
 hi पेज|पृष्ठ|पन्ना + नहीं मिला|मौजूद नहीं|उपलब्ध नहीं
 th หน้า|สินค้า + ไม่พบ|ไม่มี|หาไม่พบ
 th ไม่พบหน้า

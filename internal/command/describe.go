@@ -131,7 +131,8 @@ func notes(name Name) string {
 		"  unanswered  was not seen or not understood: no answer, a login, too long, or not to be read\n" +
 		"  blocked     ends at a page for robots or a site that is closed\n" +
 		"  soft-404    ends at a page that looks like an error page, or like the start page under another name\n" +
-		"  same-page   ends at a page with the same text as another new address, also when numbers, dates or a list in it differ\n" +
+		"  same-page   ends at a page with the same text as another new address, also when numbers, dates or a list in it differ,\n" +
+		"              or with the same title and headline and another text each time it is asked for\n" +
 		"  empty       ends at a page that shows nothing without JavaScript\n" +
 		"  depends     has a redirect that says that others may be sent elsewhere, and nobody looked\n" +
 		"  spelling    is known in another spelling or with another query than the map has, and nobody looked\n" +

@@ -60,7 +60,7 @@ An address is right when one permanent redirect leads to the new address, and th
 - addresses that `robots.txt` closes: a search engine that may not ask for an old address never finds out that it moved
 - `noindex`, a canonical address that points elsewhere, and a page that sends its visitors on
 
-JavaScript is never run. A page that is empty without it is reported, and a page that sends its visitors on with it is not noticed.
+Two things are not noticed. JavaScript is never run: a page that is empty without it is reported, but one that sends its visitors on with it is not. And a page that says in its own words that a product is gone, on a site whose error page looks different, passes for a page.
 
 `redirproof help check` lists every kind of finding and every option. A server for tests usually keeps search engines out: `--allow noindex --allow robots` lets that through and counts it.
 

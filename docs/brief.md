@@ -17,7 +17,7 @@ Developers, administrators and search engine specialists who move a site. They h
 
 ## Prior art
 
-The tools that were used ran in a container against one server of our own with 17 old addresses, 12 of them wrong in a way that costs visitors or a place in the search results, and with a map of 400 good ones to see the load.
+The tools that were used ran in a container against one server of our own with 17 old addresses, 15 of them wrong in a way that costs visitors or a place in the search results, and with a map of 400 good ones to see the load. Of the 15, redirmap lets 11 pass, site-migration-toolkit 10 and redirect-test 9. redirproof names all 15, 9 as a fault and 6 as a doubt that gives exit code 3.
 
 | Tool | Used or read | Gets right | Gets wrong | We take |
 |---|---|---|---|---|

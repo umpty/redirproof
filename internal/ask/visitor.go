@@ -16,8 +16,8 @@ type Visitor struct {
 	Agent string
 	// Language is what the visitor wants to read, or nothing.
 	Language string
-	// Whole asks for all of a file, also when it is no page.
-	Whole bool
+	// Robot asks for robots.txt.
+	Robot bool
 }
 
 // Crawler is a visitor that calls itself the robot of a search engine.
@@ -26,7 +26,7 @@ func Crawler() Visitor {
 }
 
 // Robot is a visitor that wants to read robots.txt.
-func Robot() Visitor { return Visitor{Name: "robots", Whole: true} }
+func Robot() Visitor { return Visitor{Name: "robots", Robot: true} }
 
 // Browser is a visitor that calls itself a browser. It keeps cookies when it gets a jar.
 func Browser() Visitor {

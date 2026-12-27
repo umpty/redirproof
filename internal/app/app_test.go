@@ -40,7 +40,7 @@ func moved(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 
-	fake.Page(writer, "<title>Page "+path+"</title>", "<h1>"+path+"</h1><p>All about "+path+"</p>")
+	fake.Page(writer, "<title>Page "+path+"</title>", "<h1>All about "+path+"</h1><p>"+fake.Words(path)+"</p>")
 }
 
 type run struct {
@@ -107,7 +107,7 @@ func TestSaysThatAllIsRight(t *testing.T) {
 	t.Parallel()
 
 	site := fake.Start(t, moved, oldHost, newHost)
-	one := &visit{site: site, table: "/a,/new/a\n/b,/new/b\n"}
+	one := &visit{site: site, table: tableAB}
 
 	has(t, one.run(t.Context(), t), report.Right, "ok                2\n", "all 2 addresses lead straight to their new one\n",
 		"note: looked for "+oldHost+":80 at 127.0.0.1:", ", all other hosts at their public address\n")
@@ -159,8 +159,8 @@ func TestIsNotSureOfWhatItDidNotSee(t *testing.T) {
 		moved(writer, request)
 	}
 
-	has(t, check(t, blocked, "/a,/new/a\n/b,/new/b\n"), report.Unsettled, "ok                1\n", "1 of 2 addresses could not be judged\n")
-	has(t, check(t, blocked, "/a,/new/a\n/b,/new/b\n", "--quiet"), report.Unsettled, "/b answers 403", "could not be judged\n")
+	has(t, check(t, blocked, tableAB), report.Unsettled, "ok                1\n", "1 of 2 addresses could not be judged\n")
+	has(t, check(t, blocked, tableAB, "--quiet"), report.Unsettled, "/b answers 403", "could not be judged\n")
 }
 
 func TestCountsWhatIsAllowed(t *testing.T) {
@@ -175,16 +175,21 @@ func TestCountsWhatIsAllowed(t *testing.T) {
 	has(t, check(t, staging, "/a,/new/a\n", "--allow", "noindex"), report.Right, "ok                1\n  allowed noindex: 1\n",
 		"the one address leads straight to its new one, apart from what --allow lets through\n")
 
-	if quiet := check(t, staging, "/a,/new/a\n", "--allow", "noindex", "--quiet"); quiet.output != "  allowed noindex: 1\n" {
+	if quiet := check(t, staging, "/a,/new/a\n", "--allow", "noindex", "--quiet"); !strings.HasPrefix(quiet.output, "  allowed noindex: 1\nnote: ") {
 		t.Errorf("output with --quiet = %q", quiet.output)
 	}
 }
 
-func TestIsQuietWhenAllIsRight(t *testing.T) {
+func TestIsQuietButForWhatLimitsTheVerdict(t *testing.T) {
 	t.Parallel()
 
-	if got := check(t, moved, "/a,/new/a\n", "--quiet"); got.output != "" || got.outcome != report.Right || got.errors != "" {
-		t.Errorf("run = %+v, want silence", got)
+	got := check(t, moved, "/a,/new/a\n/a,/new/a\n", "--quiet")
+	has(t, got, report.Right, "note: looked at each address as the map has it, as redirproof/1.2.3 (+https://github.com/umpty/redirproof), without cookies")
+
+	for line := range strings.Lines(got.output) {
+		if !strings.HasPrefix(line, "note: looked ") {
+			t.Errorf("a run without faults says %q", line)
+		}
 	}
 }
 
@@ -312,7 +317,8 @@ func TestReportsWhatWasDoneWhenStopped(t *testing.T) {
 	}, oldHost, newHost)
 	one := &visit{site: site, table: "/a,/new/a\n/b,/new/b\n/c,/new/c\n", arguments: []string{parallel, "1"}}
 
-	has(t, one.run(ctx, t), report.Unsettled, "ok                1\n", "not reached       2\n", "2 of 3 addresses could not be judged\n")
+	has(t, one.run(ctx, t), report.Unsettled, "ok                0\n", "not reached       2\n",
+		"/robots.txt gave no answer: the run was stopped", "3 of 3 addresses could not be judged\n")
 }
 
 func TestRefusesWhatItCannotUse(t *testing.T) {

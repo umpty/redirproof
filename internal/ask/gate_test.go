@@ -3,6 +3,7 @@ package ask_test
 import (
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -276,6 +277,62 @@ func TestRestsFromTheHeadersOn(t *testing.T) {
 	if gap := requests[1].Moment.Sub(requests[0].Moment); gap < 1900*time.Millisecond {
 		t.Errorf("the second request came after %v, want the rest of two seconds", gap)
 	}
+}
+
+func TestKeepsFewConnectionsOpen(t *testing.T) {
+	t.Parallel()
+
+	site := fake.Start(t, func(http.ResponseWriter, *http.Request) {}, name)
+	chosen := settings(t, site)
+	hosts := make([]string, 0, 60)
+
+	for index := range 20 {
+		host := "h" + strconv.Itoa(index) + ".example.test"
+
+		rule, err := ask.ParseConnect(host + "=" + strings.Split(site.Connect(name)[1], "=")[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		chosen.Connect = append(chosen.Connect, rule)
+		hosts = append(hosts, host, host, host)
+	}
+
+	client := open(t, chosen)
+	for part := range slices.Chunk(hosts, chosen.Parallel) {
+		all(t, client, part...)
+	}
+
+	if most := site.MostOpen(); most > 2*chosen.Parallel+1 {
+		t.Errorf("%d connections were open at the same time with %d requests at most", most, chosen.Parallel)
+	}
+}
+
+func TestRefusesHeadersWithoutEnd(t *testing.T) {
+	t.Parallel()
+
+	site := fake.Start(t, func(writer http.ResponseWriter, _ *http.Request) {
+		for index := range 40 {
+			writer.Header().Set("X-Long-"+strconv.Itoa(index), strings.Repeat("x", 50<<10))
+		}
+	}, name)
+
+	fails(t, get(t, open(t, settings(t, site)), "http://"+name+"/"), ask.Silent, "cannot be read as HTTP")
+}
+
+func TestNoticesAFileThatBreaksOff(t *testing.T) {
+	t.Parallel()
+
+	site := fake.Start(t, func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Content-Type", "application/pdf")
+		writer.Header().Set("Content-Length", "500000")
+
+		if _, err := writer.Write(make([]byte, 100<<10)); err != nil {
+			t.Logf("write: %v", err)
+		}
+	}, name)
+
+	fails(t, get(t, open(t, settings(t, site)), "http://"+name+"/"), ask.Silent, "broke before the end")
 }
 
 func TestSaysWhenAPageIsPacked(t *testing.T) {

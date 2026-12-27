@@ -34,10 +34,8 @@ func (r *Result) add(kind Kind, place, text string) {
 	arrange(r.Findings)
 }
 
-// Arrives tells whether the way ends at the address in the map.
-func (r *Result) Arrives() bool {
-	return reaches(&r.Way.Place, &r.Row.Want)
-}
+// Lands tells whether the way ends at the page in the map, but for a slash at its end.
+func (r *Result) Lands() bool { return lands(&r.Way.Place, &r.Row.Want) }
 
 // Allow lets the findings of some kinds through.
 func (r *Result) Allow(kinds []Kind) {
@@ -90,6 +88,45 @@ func Walk(ctx context.Context, follower *Follower, turns []Turn, rules *Rules, p
 	workers.Wait()
 
 	return results
+}
+
+// Again takes the turns once more that found something with answers of an earlier run, because it can be repaired by now.
+// It says how many there were.
+func Again(ctx context.Context, follower *Follower, results []Result, rules *Rules, parallel int, passed func()) int {
+	var (
+		turns  []Turn
+		places []int
+	)
+
+	for index := range results {
+		result := &results[index]
+		if result.Way == nil || len(result.Findings) == 0 {
+			continue
+		}
+
+		visitor := result.As.visitor()
+		if follower.Forget(result.Way, &visitor) {
+			turns = append(turns, result.Turn)
+			places = append(places, index)
+		}
+	}
+
+	if len(turns) == 0 {
+		return 0
+	}
+
+	// What was found by comparing with an old answer has to be found again.
+	for index := range results {
+		if result := &results[index]; result.Way != nil {
+			result.Findings = rules.Judge(result.Way, &result.Row.Want)
+		}
+	}
+
+	for index, again := 0, Walk(ctx, follower, turns, rules, parallel, passed); index < len(again); index++ {
+		results[places[index]] = again[index]
+	}
+
+	return len(turns)
 }
 
 func visit(ctx context.Context, follower *Follower, turn *Turn) (*Way, error) {

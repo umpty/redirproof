@@ -2,11 +2,14 @@ package page_test
 
 import (
 	"net/http"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/umpty/redirproof/internal/address"
+	"github.com/umpty/redirproof/internal/fake"
 	"github.com/umpty/redirproof/internal/page"
 )
 
@@ -261,4 +264,63 @@ func FuzzRead(f *testing.F) {
 			t.Errorf("title of %d letters", len(got.Title))
 		}
 	})
+}
+
+func TestKnowsTheTitlesOfErrorPagesInManyLanguages(t *testing.T) {
+	t.Parallel()
+
+	content, err := os.ReadFile("testdata/titles.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for line := range strings.Lines(string(content)) {
+		sign, title, _ := strings.Cut(strings.TrimSpace(line), " ")
+
+		for place, body := range map[string]string{
+			"title": "<title>" + title + "</title>x", "h1": "<title>Shop</title><h1>" + title + "</h1>", "h2": "<title>Shop</title><h1>Shop</h1><h2>" + title + "</h2>",
+		} {
+			if got := read(t, body).Error != ""; got != (sign == "+") {
+				t.Errorf("%q as %s is an error page = %t", title, place, got)
+			}
+		}
+	}
+}
+
+func TestLooksForARefreshBesideJavaScript(t *testing.T) {
+	t.Parallel()
+
+	got := read(t, head(`<noscript><meta http-equiv="refresh" content="0;url=/b"></noscript>`))
+	if got.Refresh == nil || got.Refresh.Written() != letterB || !got.NoScript {
+		t.Errorf("page = %+v", got)
+	}
+
+	got = read(t, head(`<noscript><meta http-equiv="refresh" content="0;url=/c"></noscript><meta http-equiv="refresh" content="0;url=/shop/a">`))
+	if got.Refresh == nil || !got.NoScript {
+		t.Errorf("page = %+v, want the refresh for visitors without JavaScript", got)
+	}
+}
+
+func TestGuessesHowMuchPagesShare(t *testing.T) {
+	t.Parallel()
+
+	words := func(from, to int) string {
+		var text strings.Builder
+		for index := from; index < to; index++ {
+			text.WriteString(fake.Words(strconv.Itoa(index)) + " ")
+		}
+
+		return text.String()
+	}
+
+	one := read(t, words(0, 200))
+	for _, test := range []struct {
+		from, to    int
+		least, most float64
+	}{{0, 200, 1, 1}, {20, 220, 0.55, 1}, {200, 400, 0, 0.15}} {
+		other := read(t, words(test.from, test.to))
+		if share := one.Sketch.Shares(&other.Sketch); share < test.least || share > test.most {
+			t.Errorf("words %d to %d share %.2f, want %.2f to %.2f", test.from, test.to, share, test.least, test.most)
+		}
+	}
 }

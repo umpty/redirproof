@@ -13,6 +13,12 @@ const (
 	slowest = 16
 	// calm is how many good answers in a row it takes to go twice as fast again.
 	calm = 20
+	// trust is how many good answers in a row it takes to try a pace again that was refused. It doubles with each refusal.
+	trust = 40
+	// distrust is the most that trust becomes.
+	distrust = 5000
+	// together is within what time several failures are one, because they were under way at the same time.
+	together = time.Second
 	// margin keeps the requests apart when one is held up on its way and the next is not.
 	margin = 1.05
 	double = 2
@@ -38,14 +44,25 @@ type pace struct {
 	allowed  time.Duration
 	least    time.Duration
 	interval time.Duration
+	brief    time.Duration
+	troubled time.Time
 	good     int
+	trust    int
 	lock     sync.Mutex
 }
 
 func newPace(rate float64) *pace {
 	least := time.Duration(float64(time.Second) / rate * margin)
 
-	return &pace{allowed: least, least: least, interval: least}
+	return &pace{allowed: least, least: least, interval: least, brief: brief, trust: trust}
+}
+
+// slower is how many times slower than allowed the run goes now.
+func (p *pace) slower() float64 {
+	p.lock.Lock()
+	defer p.lock.Unlock()
+
+	return float64(p.interval) / float64(p.allowed)
 }
 
 // queue returns when it is about time to open a connection.
@@ -95,7 +112,7 @@ func (p *pace) turn(ctx context.Context) error {
 		switch {
 		case left <= 0:
 			return nil
-		case left > brief:
+		case left > p.brief:
 			return errLate
 		}
 
@@ -139,11 +156,15 @@ func (p *pace) trouble() {
 	defer p.lock.Unlock()
 
 	p.good = 0
-	p.interval = min(double*p.interval, slowest*p.allowed)
+
+	if now := time.Now(); now.Sub(p.troubled) >= together {
+		p.troubled = now
+		p.interval = max(p.interval, min(double*p.interval, slowest*p.allowed))
+	}
 }
 
-// refused is trouble that comes from the pace itself, so the run never goes as fast as that again. Requests that were
-// under way together are refused together, and count once: the first of them makes the run rest until the moment.
+// refused is trouble that comes from the pace itself, so it takes long before the run goes as fast as that again. Requests
+// that were under way together are refused together, and count once: the first of them makes the run rest until the moment.
 func (p *pace) refused(until time.Time) {
 	p.lock.Lock()
 	defer p.lock.Unlock()
@@ -152,6 +173,7 @@ func (p *pace) refused(until time.Time) {
 		p.good = 0
 		p.interval = min(double*p.interval, max(slowest*p.allowed, crawl))
 		p.least = p.interval
+		p.trust = min(double*p.trust, distrust)
 	}
 
 	if until.After(p.held) {
@@ -165,9 +187,14 @@ func (p *pace) fine() {
 
 	p.good++
 
-	if p.good >= calm {
+	switch {
+	case p.interval > p.least && p.good >= calm:
 		p.good = 0
 		p.interval = max(p.interval/double, p.least)
+	case p.least > p.allowed && p.good >= p.trust:
+		p.good = 0
+		p.least = max(p.least/double, p.allowed)
+		p.interval = p.least
 	}
 }
 

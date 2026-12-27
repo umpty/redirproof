@@ -3,11 +3,18 @@ package ask
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httptrace"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/umpty/redirproof/internal/address"
 )
 
 // pass goes through both points.
@@ -118,6 +125,7 @@ func TestNeverGoesFasterThanAllowed(t *testing.T) {
 
 	for range 10 {
 		pace.trouble()
+		pace.troubled = time.Time{}
 	}
 
 	if pace.interval != slowest*usual {
@@ -136,12 +144,97 @@ func TestNeverGoesFasterThanAllowed(t *testing.T) {
 		pace.refused(time.Now().Add(time.Minute))
 	}
 
-	for range 10 * calm {
+	for range 2*trust - 1 {
 		pace.fine()
 	}
 
 	if pace.interval != 2*usual {
-		t.Errorf("interval after a refusal = %v, want %v for good", pace.interval, 2*usual)
+		t.Errorf("interval after a refusal = %v, want %v for a long time", pace.interval, 2*usual)
+	}
+
+	pace.fine()
+
+	if pace.interval != usual {
+		t.Errorf("interval long after a refusal = %v, want %v again", pace.interval, usual)
+	}
+}
+
+func TestCountsTroubleAtTheSameTimeOnce(t *testing.T) {
+	t.Parallel()
+
+	pace := newPace(50)
+	for range 4 {
+		pace.trouble()
+	}
+
+	if slower := pace.slower(); slower != double {
+		t.Errorf("the run is %v times slower after four failures at once, want %d", slower, double)
+	}
+}
+
+func TestClosesAConnectionThatWasGivenUp(t *testing.T) {
+	t.Parallel()
+
+	ours, theirs := net.Pipe()
+	if err := theirs.SetReadDeadline(time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	client := New(&Settings{Rate: 1000, Parallel: 1, Timeout: time.Minute, MaxWait: time.Minute})
+	client.leave("www.example.test", "", "it asked for that")
+
+	gate := &gate{client: client, name: "www.example.test"}
+
+	ctx, cancel := gate.open(t.Context())
+	defer cancel()
+
+	httptrace.ContextClientTrace(ctx).GotConn(httptrace.GotConnInfo{Conn: ours})
+
+	if _, err := theirs.Read(make([]byte, 1)); !errors.Is(err, io.EOF) || client.Asked() != 0 {
+		t.Errorf("reading from the other end = %v after %d requests, want that it is closed", err, client.Asked())
+	}
+}
+
+func TestCountsNoTryForARequestThatNeverLeft(t *testing.T) {
+	t.Parallel()
+
+	var asked atomic.Int32
+
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		if asked.Add(1) == 1 {
+			writer.WriteHeader(http.StatusTooManyRequests)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	rule, err := ParseConnect("www.example.test=" + server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client := New(&Settings{Connect: []Connect{rule}, Rate: 1000, Parallel: 1, Timeout: time.Minute, MaxWait: time.Minute, Patience: time.Millisecond})
+	client.pace.brief = 0
+
+	// Each time a connection opens, the run has to rest a little, so the request goes back into the queue.
+	open, opened := client.transport.DialContext, 0
+	client.transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		opened++
+
+		if opened <= tries+1 {
+			client.pace.rest(time.Now().Add(400 * time.Millisecond))
+		}
+
+		return open(ctx, network, address)
+	}
+
+	to, err := address.Parse("http://www.example.test/")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	answer, err := client.Get(t.Context(), &to, &Visitor{})
+	if err != nil || answer.Status != http.StatusOK {
+		t.Errorf("answer = %+v, %v, want the page after one refusal", answer, err)
 	}
 }
 

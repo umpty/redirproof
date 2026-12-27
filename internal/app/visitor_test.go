@@ -15,6 +15,7 @@ import (
 
 const (
 	tableA    = "/a,/new/a\n"
+	tableAB   = tableA + "/b,/new/b\n"
 	firstLine = "line 1: write one login"
 )
 
@@ -57,7 +58,7 @@ func TestLooksInOtherWays(t *testing.T) {
 				}
 			}
 
-			has(t, check(t, site, tableA), report.Right, "--also looks in other ways\n")
+			has(t, check(t, site, tableA), report.Right, "--also looks in other ways, such as that of Googlebot\n")
 			has(t, check(t, site, tableA, "--also", test.way), report.Faulty, "ok                1\nwrong             1\n",
 				" ["+test.way+"] goes to https://new.example.test/, expected https://new.example.test/new/a\n", "1 of 2 looks at 1 address is not right\n")
 		})
@@ -93,7 +94,7 @@ func TestLetsATrialQueryBe(t *testing.T) {
 		case request.Host == oldHost:
 			fake.Redirect(writer, http.StatusMovedPermanently, "https://"+newHost+request.RequestURI)
 		case request.URL.Path == "/", request.URL.Path == "/shoes":
-			fake.Page(writer, "<title>Shop "+request.URL.Path+"</title>", "Red and blue in "+request.URL.Path+request.URL.Query().Get("page"))
+			fake.Page(writer, "<title>Shop "+request.URL.Path+"</title>", "Red and blue "+fake.Words(request.URL.Path)+request.URL.Query().Get("page"))
 		default:
 			writer.WriteHeader(http.StatusNotFound)
 		}

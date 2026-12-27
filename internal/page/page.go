@@ -25,6 +25,9 @@ import (
 // longestTitle is how much of a title or a headline is kept.
 const longestTitle = 200
 
+// mostHeadings is how many of the smaller headings are looked at.
+const mostHeadings = 20
+
 var errSum = errors.New("a sum has another length")
 
 // Sum tells texts apart without keeping them.
@@ -64,9 +67,16 @@ type Page struct {
 	Block string `json:"block,omitzero"`
 	// Canonical are the addresses that the page calls the original, when they are not its own.
 	Canonical []address.Address `json:"canonical,omitzero"`
+	// Sketch is a picture of the words, to compare pages that are new in part each time.
+	Sketch Sketch `json:"sketch,omitzero"`
+	// NoScript tells that only a visitor without JavaScript is sent on by Refresh.
+	NoScript bool `json:"noscript,omitzero"`
+	// Named tells that the headline has a word of the address in it, as a page about one thing has. A headline with the
+	// whole path in it is that of an error page.
+	Named bool `json:"named,omitzero"`
 	// Text is the sum of all that can be read, or of the start of a file that is no page.
 	Text Sum `json:"text,omitzero"`
-	// Shape is the sum of the text without what may differ on an error page: numbers, and words of the address.
+	// Shape is the sum of the text without what may differ on an error page: numbers, dates, tokens, and words of the address.
 	Shape Sum `json:"shape,omitzero"`
 	// Empty tells that there is nothing to see without JavaScript.
 	Empty bool `json:"empty,omitzero"`
@@ -95,6 +105,7 @@ type reader struct {
 	page     *Page
 	base     *address.Address
 	text     strings.Builder
+	lower    []string
 	pictures bool
 }
 
@@ -108,7 +119,7 @@ func Read(source *Source) *Page {
 		reader.page.Shape = reader.page.Text
 
 		if isText(source.Header.Get("Content-Type")) {
-			reader.page.Shape = shape(string(source.Body), ownWords(source.At))
+			reader.page.Shape = sumOf(lasting(string(source.Body), ownWords(source.At)))
 		}
 
 		return reader.page
@@ -278,9 +289,15 @@ func (r *reader) visit(node *html.Node) bool {
 		return false
 	}
 
+	if node.DataAtom == atom.Noscript {
+		r.withoutScript(inner(node))
+
+		return false
+	}
+
 	r.words(node)
 
-	return !slices.Contains([]atom.Atom{atom.Script, atom.Style, atom.Template, atom.Noscript, atom.Title}, node.DataAtom)
+	return !slices.Contains([]atom.Atom{atom.Script, atom.Style, atom.Template, atom.Title}, node.DataAtom)
 }
 
 func (r *reader) words(node *html.Node) {
@@ -293,11 +310,34 @@ func (r *reader) words(node *html.Node) {
 		if r.page.Headline == "" {
 			r.page.Headline = short(inner(node))
 		}
+	case atom.H2, atom.H3, atom.H4:
+		if len(r.lower) < mostHeadings {
+			r.lower = append(r.lower, short(inner(node)))
+		}
 	case atom.Img, atom.Video, atom.Object, atom.Embed, atom.Iframe, atom.Canvas, atom.Frame:
 		r.pictures = true
 	default:
 		r.orders(node)
 	}
+}
+
+// withoutScript looks for a refresh in what only a visitor without JavaScript gets, and a search engine is often one.
+func (r *reader) withoutScript(text string) {
+	root, err := html.Parse(strings.NewReader(text))
+	if err != nil || r.page.Refresh != nil {
+		return
+	}
+
+	for node := range root.Descendants() {
+		if node.DataAtom == atom.Meta && isRefresh(node) {
+			r.refresh(attribute(node, "content"))
+			r.page.NoScript = r.page.Refresh != nil
+		}
+	}
+}
+
+func isRefresh(node *html.Node) bool {
+	return strings.EqualFold(strings.TrimSpace(attribute(node, "http-equiv")), "refresh")
 }
 
 // orders are what a page tells a browser or a search engine to do.
@@ -358,7 +398,7 @@ func (r *reader) meta(node *html.Node) {
 		}
 	}
 
-	if strings.EqualFold(strings.TrimSpace(attribute(node, "http-equiv")), "refresh") {
+	if isRefresh(node) {
 		r.refresh(content)
 	}
 }
@@ -392,6 +432,7 @@ func (r *reader) refresh(value string) {
 	}
 
 	next, err := r.base.Resolve(target)
+	r.page.NoScript = false
 
 	switch {
 	case err != nil:
@@ -444,8 +485,11 @@ func (r *reader) finish() {
 
 	r.page.Text = sha256.Sum256([]byte(whole))
 	own := ownWords(r.at)
-	r.page.Shape = shape(whole, own)
+	left := lasting(whole, own)
+	r.page.Shape = sumOf(left)
+	r.page.Sketch = draw(left)
 	r.page.Empty = len(words) == 0 && !r.pictures
+	r.page.Named = r.isNamed()
 
 	for _, line := range []string{r.page.Title, r.page.Headline} {
 		if r.page.Error == "" && saysMissing(line, own) {
@@ -456,19 +500,60 @@ func (r *reader) finish() {
 			r.page.Block = line
 		}
 	}
+
+	r.smaller()
 }
 
-// shape leaves out what an error page repeats or counts.
-func shape(text string, own map[string]bool) Sum {
-	var left strings.Builder
+// smaller looks at the headings below the first one. A page has many of them, about many things, so only a short sentence
+// that says it in full counts.
+func (r *reader) smaller() {
+	const longest = 10
 
-	for _, word := range split(text) {
-		if !own[word] && !strings.ContainsFunc(word, unicode.IsDigit) {
-			left.WriteString(word + " ")
+	for _, line := range r.lower {
+		if r.page.Error == "" && len(strings.Fields(line)) <= longest && saysSo(line) {
+			r.page.Error = line
 		}
 	}
+}
 
-	return sha256.Sum256([]byte(left.String()))
+func (r *reader) isNamed() bool {
+	name := r.page.Headline
+	if name == "" {
+		name = r.page.Title
+	}
+
+	if whole := strings.TrimSuffix(r.at.Path(), "/"); whole != "" && strings.Contains(strings.ToLower(name), strings.ToLower(whole)) {
+		return false
+	}
+
+	own := lastWords(r.at)
+
+	return slices.ContainsFunc(split(name), func(word string) bool { return own[word] })
+}
+
+// lasting are the words of a text without what an error page repeats, counts or makes up.
+func lasting(text string, own map[string]bool) []string {
+	const token = 24
+
+	return slices.DeleteFunc(split(text), func(word string) bool {
+		return own[word] || len(word) >= token && isASCII(word) || isDate(word) || strings.ContainsFunc(word, unicode.IsDigit)
+	})
+}
+
+func isASCII(word string) bool {
+	return !strings.ContainsFunc(word, func(letter rune) bool { return letter > unicode.MaxASCII })
+}
+
+func sumOf(words []string) Sum { return sha256.Sum256([]byte(strings.Join(words, " "))) }
+
+// lastWords are the words of the last part of a path, or of the query when there is one.
+func lastWords(at *address.Address) map[string]bool {
+	last := at.With("/" + path.Base(at.Path()))
+	if _, asks := at.Query(); asks {
+		last = last.With("/")
+	}
+
+	return ownWords(&last)
 }
 
 func ownWords(at *address.Address) map[string]bool {

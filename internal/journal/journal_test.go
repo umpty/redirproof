@@ -18,6 +18,7 @@ import (
 const (
 	version  = "v1.0.0"
 	settings = "abc"
+	broken   = "cannot be read"
 	strange  = "is no file of an interrupted run"
 )
 
@@ -38,9 +39,9 @@ func open(t *testing.T, name string, now time.Time) (book *journal.Journal, fact
 	facts = map[string]*look.Fact{}
 
 	book, err = journal.Open(name, version, settings, now, &journal.Reader{
-		Recall: func(key string, fact *look.Fact) { facts[key] = fact },
-		Rest: func(host string, until time.Time) {
-			facts["rest "+host] = &look.Fact{Broken: until.Format(time.RFC3339)}
+		Recall: func(key string, _ time.Time, fact *look.Fact) { facts[key] = fact },
+		Rest: func(host, machine string, until time.Time) {
+			facts["rest "+host+" "+machine] = &look.Fact{Broken: until.Format(time.RFC3339)}
 		},
 	})
 
@@ -103,10 +104,6 @@ func TestGivesBackEveryAnswer(t *testing.T) {
 		t.Errorf("facts = %+v, want %+v", got, want)
 	}
 
-	if count, oldest := book.Known(); count != len(want) || oldest.IsZero() {
-		t.Errorf("known = %d, %v", count, oldest)
-	}
-
 	if about, err := os.Stat(name); err != nil || runtime.GOOS != "windows" && about.Mode().Perm() != 0o600 {
 		t.Errorf("mode = %v, %v", about.Mode(), err)
 	}
@@ -166,6 +163,11 @@ func TestGoesOnAfterItWasKilledHalfway(t *testing.T) {
 	}
 
 	book, facts := mustOpen(t, name, time.Now())
+
+	if left, err := os.ReadFile(name); err != nil || !strings.HasSuffix(string(left), "}\n") { //nolint:gosec // it is in a directory of the test
+		t.Errorf("the cut line is still in the file, %v", err)
+	}
+
 	book.Keep("d", &look.Fact{Status: 404})
 	shut(t, book)
 
@@ -188,13 +190,13 @@ func TestRemembersWhoWantsToBeLeftAlone(t *testing.T) {
 	until := time.Now().Add(48 * time.Hour).UTC()
 
 	book, _ := mustOpen(t, name, time.Now())
-	book.Rest("www.example.com", until)
+	book.Rest("www.example.com", "192.0.2.7", until)
 	shut(t, book)
 
 	book, facts := mustOpen(t, name, time.Now())
 	shut(t, book)
 
-	if got := facts["rest www.example.com"]; got == nil || got.Broken != until.Format(time.RFC3339) {
+	if got := facts["rest www.example.com 192.0.2.7"]; got == nil || got.Broken != until.Format(time.RFC3339) {
 		t.Errorf("rest = %+v, want %v", got, until)
 	}
 }
@@ -204,10 +206,12 @@ func TestLeavesOtherFilesAlone(t *testing.T) {
 
 	for content, want := range map[string]string{
 		"old,new\n/a,/b\n": strange, "x": strange, "{}\n": strange,
-		`{"redirproof":"v0.9.0","settings":"abc"}` + "\n":           "belongs to a run with another version",
-		`{"redirproof":"v1.0.0","settings":"other"}` + "\n":         "belongs to a run with another version",
-		`{"redirproof":"v1.0.0","settings":"abc"}` + "\nnonsense\n": "cannot be read",
-		`{"redirproof":"v1.0.0","settings":"abc"}` + "\n{}\n":       "cannot be read",
+		`{"redirproof":"v0.9.0","settings":"abc"}` + "\n":                                                                              "belongs to a run with another version",
+		`{"redirproof":"v1.0.0","settings":"other"}` + "\n":                                                                            "belongs to a run with another version",
+		`{"redirproof":"v1.0.0","settings":"abc"}` + "\nnonsense\n":                                                                    broken,
+		`{"redirproof":"v1.0.0","settings":"abc"}` + "\n{}\n":                                                                          broken,
+		`{"redirproof":"v1.0.0","settings":"abc"}` + "\n" + `{"moment":"2030-01-01T00:00:00Z","key":"a","fact":{"status":200}}` + "\n": broken,
+		`{"redirproof":"v1.0.0","settings":"abc"}` + "\n" + `{"moment":"2030-01-01T00:00:00Z","key":"a","fact":{"status":301}}` + "\n": broken,
 	} {
 		name := filepath.Join(t.TempDir(), "run")
 		if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
@@ -223,6 +227,22 @@ func TestLeavesOtherFilesAlone(t *testing.T) {
 			t.Errorf("%q became %q, %v", content, left, err)
 		}
 	}
+}
+
+func TestIsForOneRunAtATime(t *testing.T) {
+	t.Parallel()
+
+	name, _ := written(t)
+	book, _ := mustOpen(t, name, time.Now())
+
+	if _, _, err := open(t, name, time.Now()); err == nil || !strings.Contains(err.Error(), "is in use by another run") {
+		t.Errorf("a second run: %v", err)
+	}
+
+	shut(t, book)
+
+	book, _ = mustOpen(t, name, time.Now())
+	shut(t, book)
 }
 
 func TestRemovesTheFileAtTheEnd(t *testing.T) {

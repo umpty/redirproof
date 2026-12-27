@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/umpty/redirproof/internal/address"
 	"github.com/umpty/redirproof/internal/ask"
@@ -37,11 +38,18 @@ type Fact struct {
 	Broken string `json:"broken,omitempty"`
 	// Page is what an answer with status 200 holds.
 	Page *page.Page `json:"page,omitempty"`
+	// Refusal is the page of a real error, for an address that does not exist.
+	Refusal *page.Page `json:"-"`
 	// Robots are the rules in a robots.txt.
 	Robots *page.Robots `json:"-"`
 	// Varies are the headers of a visitor that a redirect depends on, as it says itself.
 	Varies []string `json:"varies,omitempty"`
 	Status int      `json:"status"`
+}
+
+// Whole tells whether a fact has what belongs to its status. One from a file can lack it.
+func (f *Fact) Whole() bool {
+	return (f.Status == http.StatusOK) == (f.Page != nil) && isRedirect(f.Status) == f.Redirects()
 }
 
 // Redirects tells whether a browser goes on from here.
@@ -94,12 +102,14 @@ type Follower struct {
 	asker  Asker
 	inside map[string]bool
 	seen   map[string]*entry
-	lock   sync.Mutex
+	// recalled are the moments of the answers from an earlier run.
+	recalled map[string]time.Time
+	lock     sync.Mutex
 }
 
 // NewFollower makes a follower that stays on the hosts of the given addresses, with and without www, and on the extra ones.
 func NewFollower(known []address.Address, extra []string) *Follower {
-	follower := &Follower{inside: map[string]bool{}, seen: map[string]*entry{}}
+	follower := &Follower{inside: map[string]bool{}, seen: map[string]*entry{}, recalled: map[string]time.Time{}}
 
 	for index := range known {
 		host := known[index].Host()
@@ -121,12 +131,54 @@ func (f *Follower) Use(asker Asker) { f.asker = asker }
 func (f *Follower) Keep(keep func(key string, fact *Fact)) { f.keep = keep }
 
 // Recall takes an answer of an earlier run for the answer of now.
-func (f *Follower) Recall(key string, fact *Fact) {
+func (f *Follower) Recall(key string, moment time.Time, fact *Fact) {
 	done := make(chan struct{})
 	close(done)
 
 	f.seen[key] = &entry{done: done, fact: fact}
+	f.recalled[key] = moment
 }
+
+// Forget drops the answers of an earlier run about the addresses on a way, and tells whether there were any.
+func (f *Follower) Forget(way *Way, as *ask.Visitor) bool {
+	f.lock.Lock()
+	defer f.lock.Unlock()
+
+	found := false
+	places := append(make([]*address.Address, 0, len(way.Hops)+1), &way.Place)
+
+	for index := range way.Hops {
+		places = append(places, &way.Hops[index].From)
+	}
+
+	for _, place := range places {
+		key := keyOf(place, as)
+		if _, old := f.recalled[key]; old {
+			found = true
+
+			delete(f.recalled, key)
+			delete(f.seen, key)
+		}
+	}
+
+	return found
+}
+
+// Earlier says how many answers of an earlier run still count, and since when.
+func (f *Follower) Earlier() (count int, oldest time.Time) {
+	f.lock.Lock()
+	defer f.lock.Unlock()
+
+	for _, moment := range f.recalled {
+		if oldest.IsZero() || moment.Before(oldest) {
+			oldest = moment
+		}
+	}
+
+	return len(f.recalled), oldest
+}
+
+func keyOf(at *address.Address, as *ask.Visitor) string { return as.Name + " " + at.Written() }
 
 // Inside tells whether a host may be asked.
 func (f *Follower) Inside(host string) bool { return f.inside[host] }
@@ -134,7 +186,7 @@ func (f *Follower) Inside(host string) bool { return f.inside[host] }
 // Follow goes from the address to where the redirects end. The error only says that the run was stopped.
 func (f *Follower) Follow(ctx context.Context, from *address.Address, as *ask.Visitor) (*Way, error) {
 	way := &Way{Place: *from}
-	been := map[string]bool{from.Key(): true}
+	been := map[string]bool{with(from, as): true}
 
 	for {
 		fact, err := f.Look(ctx, &way.Place, as)
@@ -161,19 +213,41 @@ func (f *Follower) Follow(ctx context.Context, from *address.Address, as *ask.Vi
 		way.Hops = append(way.Hops, Hop{From: way.Place, To: next, Status: fact.Status, Varies: fact.Varies})
 		way.Place = next
 
-		if end, stops := f.stop(way, been); stops {
+		if end, stops := f.stop(way, been, as); stops {
 			way.End = end
 
 			return way, nil
 		}
 
-		been[next.Key()] = true
+		been[with(&next, as)] = true
 	}
 }
 
-func (f *Follower) stop(way *Way, been map[string]bool) (End, bool) {
+// with names an address together with the cookies it is asked with. A server that sends a visitor back to the same address
+// with a new cookie only looks whether the visitor keeps it, and that is no circle.
+func with(at *address.Address, as *ask.Visitor) string {
+	if as.Jar == nil {
+		return at.Key()
+	}
+
+	target, err := at.URL()
+	if err != nil {
+		return at.Key()
+	}
+
+	var cookies []string
+	for _, cookie := range as.Jar.Cookies(target) {
+		cookies = append(cookies, cookie.Name+"="+cookie.Value)
+	}
+
+	slices.Sort(cookies)
+
+	return at.Key() + " " + strings.Join(cookies, "; ")
+}
+
+func (f *Follower) stop(way *Way, been map[string]bool, as *ask.Visitor) (End, bool) {
 	switch {
-	case been[way.Place.Key()]:
+	case been[with(&way.Place, as)]:
 		return Loop, true
 	case !f.Inside(way.Place.Host()):
 		return Outside, true
@@ -195,7 +269,7 @@ func (f *Follower) Look(ctx context.Context, at *address.Address, as *ask.Visito
 		return learn(at, as, answer), nil
 	}
 
-	key := as.Name + " " + at.Written()
+	key := keyOf(at, as)
 
 	f.lock.Lock()
 	found, known := f.seen[key]
@@ -244,7 +318,7 @@ func learn(at *address.Address, as *ask.Visitor, answer *ask.Answer) *Fact {
 		fact.Varies = varies(answer.Header)
 	}
 
-	if answer.Status == http.StatusOK && as.Whole {
+	if answer.Status == http.StatusOK && as.Robot {
 		fact.Robots = readRobots(answer.Body)
 	}
 
@@ -252,6 +326,11 @@ func learn(at *address.Address, as *ask.Visitor, answer *ask.Answer) *Fact {
 		fact.Page = page.Read(&page.Source{
 			At: at, Header: answer.Header, Body: answer.Body, HTML: answer.Page, Cut: answer.Cut, Empty: answer.Empty,
 		})
+	}
+
+	missing := answer.Status == http.StatusNotFound || answer.Status == http.StatusGone
+	if missing && answer.Page && strings.Contains(at.Written(), nowhere) {
+		fact.Refusal = page.Read(&page.Source{At: at, Header: answer.Header, Body: answer.Body, HTML: true})
 	}
 
 	return fact

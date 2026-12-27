@@ -48,6 +48,9 @@ type Report struct {
 	// Requests is how many requests were sent.
 	Requests int
 	Notes    []string
+	// Limits are notes about what was not seen, guessed or taken from an earlier run. They are named also with Quiet, because
+	// without them the verdict says more than anybody knows.
+	Limits []string
 	// Left says what was left out on request. It is named also with Quiet.
 	Left    []string
 	Results []look.Result
@@ -91,7 +94,7 @@ func (r *Report) Outcome() Outcome {
 	return outcome
 }
 
-// Text writes the report for people. With Quiet it is silent when everything is right.
+// Text writes the report for people. With Quiet it says only what is not right, and what limits the verdict.
 func (r *Report) Text(to io.Writer) error {
 	var text strings.Builder
 
@@ -105,10 +108,8 @@ func (r *Report) Text(to io.Writer) error {
 		text.WriteString("left out: " + plain.Text(left) + "\n")
 	}
 
-	if !r.Quiet {
-		for _, note := range r.Notes {
-			text.WriteString("note: " + plain.Text(note) + "\n")
-		}
+	for _, note := range r.notes() {
+		text.WriteString("note: " + plain.Text(note) + "\n")
 	}
 
 	if !r.Quiet || r.Outcome() != Right {
@@ -120,6 +121,15 @@ func (r *Report) Text(to io.Writer) error {
 	}
 
 	return nil
+}
+
+// notes are what stands between the findings and the verdict.
+func (r *Report) notes() []string {
+	if r.Quiet {
+		return r.Limits
+	}
+
+	return slices.Concat(r.Notes, r.Limits)
 }
 
 func (r *Report) sorted() (byKind map[look.Kind][]*look.Result, right, skipped int) {

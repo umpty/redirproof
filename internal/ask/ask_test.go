@@ -368,7 +368,7 @@ func TestReadsOnlyTheBeginningOfAHugePage(t *testing.T) {
 		t.Error("the program took all of a page that is far too long")
 	}
 
-	if answer := get(t, client, "http://"+name+"/application/pdf"); len(answer.Body) != 64<<10 || !answer.Cut || answer.Status != http.StatusOK {
+	if answer := get(t, client, "http://"+name+"/application/pdf"); len(answer.Body) != ask.Longest || !answer.Cut || answer.Status != http.StatusOK {
 		t.Errorf("read %d bytes of a file that is no page", len(answer.Body))
 	}
 }

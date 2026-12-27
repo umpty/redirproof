@@ -17,6 +17,7 @@ const (
 	plainMap = "https://old.example/a,https://new.example/b\n"
 	first    = "1 https://old.example/a https://new.example/b"
 	second   = "2 https://old.example/a https://new.example/b"
+	pattern  = "line 2: a pattern"
 	noTable  = "neither two addresses"
 )
 
@@ -80,6 +81,7 @@ func TestReadsTables(t *testing.T) {
 		{"two ways to write one address", "/%C3%A9,/b\n/%c3%a9,/b\n", []string{
 			"1 https://old.example/%C3%A9 https://new.example/b", "2 https://old.example/%c3%a9 https://new.example/b",
 		}},
+		{"signs that are no pattern", "/film_(1999)+x,/a%2A$b\n", []string{"1 https://old.example/film_(1999)+x https://new.example/a%2A$b"}},
 		{"fragment", "/a,/b#c\n", []string{"1 https://old.example/a https://new.example/b#c"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -142,6 +144,12 @@ func TestRefusesAMapWithFaults(t *testing.T) {
 		{"conflict with gone", plainMap + "https://old.example/a,410\n", "line 2: the same old address as in line 1"},
 		{"a number with a sign and no scheme", "id,old,new\n#2,old.example/b,https://new.example/b\n", "line 2: the old address does not start"},
 		{"a number with a sign and no address", "id,old,new\n#2,,https://new.example/b\n", "line 2: no old address"},
+		{"a star", plainMap + "https://old.example/blog/*,https://new.example/blog\n", "line 2: a pattern and no address"},
+		{"a star in the new address", plainMap + "https://old.example/c,https://new.example/*\n", pattern},
+		{"a group", plainMap + "https://old.example/blog/(.*),https://new.example/blog/$1\n", pattern},
+		{"a splat", plainMap + "https://old.example/c,https://new.example/news/:splat\n", pattern},
+		{"a name in braces", plainMap + "https://old.example/c/{id},https://new.example/c\n", pattern},
+		{"an end", plainMap + "https://old.example/c$,https://new.example/c\n", pattern},
 		{"broken quote", plainMap + "\"https://old.example/c,https://new.example/c\n", "line 2: "},
 		{"password", plainMap + "https://me:hunter2@old.example/c,https://new.example/c\n", "line 2: the old address holds a user name"},
 	} {

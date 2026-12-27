@@ -36,7 +36,7 @@ func moved(writer http.ResponseWriter, request *http.Request) {
 	case "/busy":
 		writer.WriteHeader(http.StatusForbidden)
 	case "/new/a", "/new/b":
-		fake.Page(writer, "<title>"+request.URL.Path+"</title>", "All about "+request.URL.Path)
+		fake.Page(writer, "<title>"+request.URL.Path+"</title>", "All about "+request.URL.Path+" "+fake.Words(request.URL.Path))
 	default:
 		writer.WriteHeader(http.StatusNotFound)
 	}

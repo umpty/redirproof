@@ -140,11 +140,11 @@ func TestGoesOnAfterAnInterruption(t *testing.T) {
 	}, oldHost, newHost)
 
 	name := filepath.Join(t.TempDir(), "run")
-	one := &visit{site: site, table: "/a,/new/a\n/b,/new/b\n", arguments: []string{parallel, "1", resume, name}}
+	one := &visit{site: site, table: tableAB, arguments: []string{parallel, "1", resume, name}}
 	has(t, one.run(ctx, t), report.Unsettled, "not reached       1\n", "note: kept what was seen in "+name+", the same command goes on from there\n")
 
 	before := len(site.Requests())
-	has(t, one.run(t.Context(), t), report.Right, "ok                2\n", "note: 3 answers are of an earlier run, the oldest of 20")
+	has(t, one.run(t.Context(), t), report.Right, "ok                2\n", "note: 2 answers are of an earlier run, the oldest of 20")
 
 	for _, request := range site.Requests()[before:] {
 		if strings.HasSuffix(request.URL, "/a") {
@@ -190,12 +190,12 @@ func TestSaysThatAFileWasNotReadToItsEnd(t *testing.T) {
 
 		writer.Header().Set("Content-Type", "application/pdf")
 
-		if _, err := writer.Write(make([]byte, 100<<10)); err != nil {
+		if _, err := writer.Write(make([]byte, 5<<20)); err != nil {
 			t.Logf("write: %v", err)
 		}
 	}
 
-	has(t, check(t, files, tableA), report.Right, "note: read only the first 64 kB of 1 file that is no web page\n")
+	has(t, check(t, files, tableA), report.Right, "note: 1 file was not read to the end, but only the first 4 MB\n")
 }
 
 func TestKeepsToTheRestThatAnEarlierRunWasAskedFor(t *testing.T) {
@@ -218,10 +218,9 @@ func TestKeepsToTheRestThatAnEarlierRunWasAskedFor(t *testing.T) {
 	before := len(site.Requests())
 	has(t, one.run(t.Context(), t), report.Unsettled, "it asked an earlier run to wait, which is not over for ")
 
+	// Both names are on one machine.
 	for _, request := range site.Requests()[before:] {
-		if strings.Contains(request.URL, oldHost) {
-			t.Errorf("%s was asked for before the hour was over", request.URL)
-		}
+		t.Errorf("%s was asked for before the hour was over", request.URL)
 	}
 }
 

@@ -63,10 +63,10 @@ One command installs and updates it, with the umpty installer or Homebrew. Nothi
 
 | Budget | Target | Measured by |
 |---|---|---|
-| Requests in any one second | never more than `--rate` | `TestSpacesRequests`, and a server that counts |
-| Own time per address, with a server on the same machine | under 1 ms | `BenchmarkCheck` |
-| Memory with 20,000 addresses | under 200 MB | `BenchmarkCheck` |
-| Start, `--version` | under 50 ms | by hand, before a release |
+| Requests in any one second | never more than `--rate` | `TestSpacesRequests`, and a server that counts: 967 at `--rate 1000`, 20 at `--rate 20` |
+| Own time per address, with a server in the same process | under 1 ms | `BenchmarkCheck`: 0.04 ms on an Apple M4 Max, median of 3 runs with 20,000 addresses |
+| Memory with 20,000 addresses | under 200 MB | The program itself with a server in a container: 132 MB |
+| Start, `--version` | under 50 ms | By hand, median of 9 runs: 10 ms |
 
 ## Entry points
 
@@ -74,6 +74,9 @@ One command installs and updates it, with the umpty installer or Homebrew. Nothi
 |---|---|
 | Arguments | Parsed into types before anything is asked. A password in an address is refused and never repeated |
 | The map | At most 64 MB. A line that cannot be used stops the run before the first request, with its number. Characters that cannot be seen are refused. The same old address with two new ones is refused |
+| Files of `--known` | Read line by line. At most 2,000,000 different addresses. Of an access log only the path is kept, and nothing that says who asked. Those addresses are never asked for, because a log also holds `/logout` and `/delete` |
+| The file of `--login` | Refused when others can read it. An error never repeats what is in it. A login goes to one scheme, host and port |
+| The file of `--resume` | Readable by the owner only. Another file under that name is left as it is. It holds addresses and what was seen, and no password |
 | Redirects | Followed only to hosts of the map, with or without `www`, and those of `--host`. At most ten. Never with a password for another host |
 | Places in the network | An address inside a private network is never connected to unless `--connect` names it. It is checked after the name was looked up, on the connection itself |
 | Answers | At most 4 MB of a page and 1 MB of headers, 30 seconds, also when they are compressed. Nothing in a page is run or loaded |
@@ -86,6 +89,10 @@ It only sends GET, without cookies, so it changes nothing on a server that keeps
 - **One pace for all hosts together.** The old and the new site are often one machine, and nothing in an address tells.
 - **Faults and doubts are apart.** Exit code 1 is for what is certainly wrong, 3 for what could not be judged. A doubt never ends in 0.
 - **A slash at the end counts.** Most servers send `/a` on to `/a/`, so a map that differs gives a chain for somebody.
+- **Only GET, and one name.** It calls itself redirproof. Calling itself Googlebot or Chrome is what `--also` is for, because some servers refuse a false Googlebot, and because a server may know who asks.
+- **A page is compared with an error page of the same site.** Words such as "not found" help, but every site has its own. So an address that cannot exist is asked for beside the new ones, before and after the run.
+- **What differs between visitors is said, not guessed.** Without `--also` the report says in which ways nobody looked. A redirect that names the visitor in `Vary` is a doubt until somebody did.
+- **`robots.txt` counts for old addresses too.** A closed one hides the redirect itself.
 - **A map with one bad line is refused as a whole**, before the first request: a line that is skipped is an address that nobody looks at.
 
 ## Deviations

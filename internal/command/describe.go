@@ -103,7 +103,7 @@ func example(name Name) string {
 	case None, Check, Version:
 	}
 
-	return "redirproof check map.csv --connect www.example.com=127.0.0.1:8443"
+	return "redirproof check map.csv --connect www.example.com:443=127.0.0.1:8443"
 }
 
 func notes(name Name) string {

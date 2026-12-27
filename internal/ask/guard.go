@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -20,7 +21,8 @@ const (
 )
 
 var (
-	errConnect = errors.New("give host=address:port or host:port=address:port, as in www.example.com=127.0.0.1:8443")
+	errConnect = errors.New("give host=address:port or host:port=address:port, as in www.example.com:443=127.0.0.1:8443")
+	errSibling = errors.New("has no --connect, and the same name with or without www has one: give one for this name too")
 	errRule    = errors.New("has a --connect for another port, and is not asked at its public address")
 )
 
@@ -109,6 +111,10 @@ func find(rules []Connect, host, port string) (place, error) {
 
 	if other {
 		return place{}, fmt.Errorf("%s:%s %w", host, port, errRule)
+	}
+
+	if slices.ContainsFunc(rules, func(rule Connect) bool { return address.Sibling(rule.host) == host }) {
+		return place{}, fmt.Errorf("%s %w", host, errSibling)
 	}
 
 	return place{net.JoinHostPort(strings.Trim(host, "[]"), port), false}, nil

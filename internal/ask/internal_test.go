@@ -197,7 +197,8 @@ func TestFindsThePlaceOfAHost(t *testing.T) {
 		{host: "b.example", port: "443", want: "[::1]:8443", named: true},
 		{host: "b.example", port: "80", refused: true},
 		{host: "c.example", port: "443", want: "staging:8080", named: true},
-		{host: "www.a.example", port: "443", want: "www.a.example:443"},
+		{host: "www.a.example", port: "443", refused: true},
+		{host: "d.example", port: "443", want: "d.example:443"},
 	} {
 		where, err := find(rules, test.host, test.port)
 		if where.address != test.want || where.named != test.named || (err != nil) != test.refused {

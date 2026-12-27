@@ -84,7 +84,7 @@ func spell(from *sheet.Row, extra Extra) (sheet.Row, bool) {
 	case Scheme:
 		row.Old, possible = old.OtherScheme()
 	case WWW:
-		row.Old, possible = old.OtherHost(sibling(old.Host()))
+		row.Old, possible = old.OtherHost(address.Sibling(old.Host()))
 	case OtherSlash:
 		if row.Old, possible = old.Slash(); strings.Contains(old.Path()[strings.LastIndexByte(old.Path(), '/'):], ".") {
 			return row, false

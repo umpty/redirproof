@@ -507,6 +507,15 @@ func (a *Address) OtherHost(host string) (Address, bool) {
 	return other, err != nil && strings.Contains(a.host, ".")
 }
 
+// Sibling is the same host with www in front, or without it.
+func Sibling(host string) string {
+	if bare, found := strings.CutPrefix(host, "www."); found {
+		return bare
+	}
+
+	return "www." + host
+}
+
 // Slash is the same address with a slash at the end when it has none, and without it when it has one.
 func (a *Address) Slash() (Address, bool) {
 	other := *a

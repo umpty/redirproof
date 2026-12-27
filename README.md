@@ -24,12 +24,12 @@ Run the same command again to update. With Homebrew: `brew install umpty/tap/red
 
 ## Usage
 
-A map is a table with an old and a new address on each line, as a spreadsheet saves it:
+A map is a table with an old and a new address on each line, as a spreadsheet saves it. A page that is gone on purpose has 410:
 
 ```csv
 old,new
-http://old.example.com/shop/a,https://www.example.com/a
-http://old.example.com/p/9,https://www.example.com/products/9
+http://old.example.com/p/12,https://www.example.com/products/12
+http://old.example.com/shoes,https://www.example.com/shoes
 http://old.example.com/summer,410
 ```
 
@@ -38,14 +38,19 @@ redirproof check map.csv
 ```
 
 ```
-ok            1,153
-wrong             4
-  line 52    http://old.example.com/p/9 goes to https://www.example.com/, expected https://www.example.com/products/9
-  ...
-chain            31
-  line 12    http://old.example.com/shop/a takes 2 redirects, at most 1 is allowed: https://old.example.com/shop/a, https://www.example.com/a
-  ...
-35 of 1,188 addresses are not right
+ok            1,178
+wrong             3
+  line 13    http://old.example.com/p/12 goes to https://www.example.com/, expected https://www.example.com/products/12
+  line 78    http://old.example.com/p/77 goes to https://www.example.com/, expected https://www.example.com/products/77
+  line 302   http://old.example.com/p/301 goes to https://www.example.com/, expected https://www.example.com/products/301
+chain             1
+  line 1182  http://old.example.com/shop/a takes 2 redirects, at most 1 is allowed: https://old.example.com/shop/a, https://www.example.com/products/9
+temporary         1
+  line 1183  http://old.example.com/shoes answers 302, expected 301 or 308; leads to https://www.example.com/shoes, which calls https://www.example.com/products/1 the original
+soft-404          1
+  line 1184  http://old.example.com/sizes leads to https://www.example.com/sizes, which answers 200 and calls itself "Page not found | Shop"
+note: looked at each address as the map has it, without cookies and without a language: --also looks in other ways
+5 of 1,184 addresses are not right, 1 of 1,184 addresses could not be judged
 ```
 
 An address is right when one permanent redirect leads to the new address, and that answers 200 with a page that is really there. So it reads the page at the end too, and finds:
@@ -62,8 +67,10 @@ JavaScript is never run. A page that is empty without it is reported, and a page
 Before the move, with the real names on a server that is not public yet:
 
 ```sh
-redirproof check map.csv --connect old.example.com=127.0.0.1:8443 --connect www.example.com=127.0.0.1:8443 --ca staging.pem
+redirproof check map.csv --connect old.example.com:80=127.0.0.1:8080 --connect www.example.com:443=127.0.0.1:8443 --ca staging.pem
 ```
+
+Only the place changes. The server sees the same requests, and its certificate has to be for the real name. `--ca` names the certificate that signed it, when that is your own. A host without `--connect` is asked at its public address, and the report says so.
 
 When that server asks for a password, write it into a file that only you can read, with `--login`:
 
@@ -105,6 +112,8 @@ A large map takes a while: 20,000 addresses at five requests a second take about
 - A server that answers 429, or 503 with `Retry-After`, gets the rest it asks for. When that is longer than `--max-wait`, it is not asked again.
 - Only GET, without cookies, and only to hosts in the map, with or without `www`, and those that `--host` names. Other redirects are reported and not followed.
 - An address inside a private network is not asked unless `--connect` names it.
+- It asks for `robots.txt` and for a few addresses with `redirproof-no-such-page` in their name.
+- It calls itself redirproof, with its version and address, or what `--agent` says. It connects directly and does not use a proxy.
 
 ## Development
 

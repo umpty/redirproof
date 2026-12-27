@@ -166,7 +166,7 @@ func options() []option {
 			setSite(func(input *Input) **address.Address { return &input.New }),
 		},
 		{
-			"connect", "", "host=place", "look for a host at another place, as in www.example.com=127.0.0.1:8443, can be repeated",
+			"connect", "", "host=place", "look for a host at another place, as in www.example.com:443=127.0.0.1:8443, can be repeated",
 			check, setConnect,
 		},
 		{

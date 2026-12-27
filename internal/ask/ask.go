@@ -480,7 +480,7 @@ func explainRefusal(err error) *Answer {
 		return failed(Private, private.Error())
 	}
 
-	if errors.Is(err, errRule) {
+	if errors.Is(err, errRule) || errors.Is(err, errSibling) {
 		return failed(NoRule, err.Error())
 	}
 

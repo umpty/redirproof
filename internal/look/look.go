@@ -97,7 +97,7 @@ func NewFollower(known []address.Address, extra []string) *Follower {
 	for index := range known {
 		host := known[index].Host()
 		follower.inside[host] = true
-		follower.inside[sibling(host)] = true
+		follower.inside[address.Sibling(host)] = true
 	}
 
 	for _, host := range extra {
@@ -105,14 +105,6 @@ func NewFollower(known []address.Address, extra []string) *Follower {
 	}
 
 	return follower
-}
-
-func sibling(host string) string {
-	if bare, found := strings.CutPrefix(host, "www."); found {
-		return bare
-	}
-
-	return "www." + host
 }
 
 // Use says who sends the requests.

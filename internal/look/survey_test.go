@@ -151,14 +151,17 @@ func TestSaysWhenAHostBarsWhatDoesNotExist(t *testing.T) {
 	t.Parallel()
 
 	rows := []sheet.Row{{Old: parse(t, oldSite+"/a"), Want: sheet.Want{New: parse(t, products+"1")}}}
-	follower := look.NewFollower(known(rows), nil)
-	follower.Use(wild("403"))
 
-	survey := look.NewSurvey(follower, rows)
-	survey.Ask(t.Context(), 1)
+	for _, status := range []string{"403", "500"} {
+		follower := look.NewFollower(known(rows), nil)
+		follower.Use(wild(status))
 
-	if notes := survey.Notes(); len(notes) != 1 || !strings.Contains(notes[0], "answers 403 for an address that does not exist") {
-		t.Errorf("notes = %q", notes)
+		survey := look.NewSurvey(follower, rows)
+		survey.Ask(t.Context(), 1)
+
+		if notes := survey.Notes(); len(notes) != 1 || !strings.Contains(notes[0], "answers "+status+" for an address that does not exist") {
+			t.Errorf("notes = %q", notes)
+		}
 	}
 }
 

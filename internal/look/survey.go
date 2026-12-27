@@ -28,7 +28,7 @@ const nowhere = "redirproof-"
 type Survey struct {
 	missing map[string][]stand
 	starts  map[string]*Way
-	barred  map[string]bool
+	barred  map[string]int
 	failed  map[string]string
 	robots  map[string]*page.Robots
 	silent  map[string]string
@@ -52,7 +52,7 @@ type stand struct {
 // NewSurvey plans one address that does not exist beside the new addresses in each part of each host.
 func NewSurvey(follower *Follower, rows []sheet.Row) *Survey {
 	survey := &Survey{
-		follow: follower, missing: map[string][]stand{}, starts: map[string]*Way{}, barred: map[string]bool{}, failed: map[string]string{},
+		follow: follower, missing: map[string][]stand{}, starts: map[string]*Way{}, barred: map[string]int{}, failed: map[string]string{},
 		robots: map[string]*page.Robots{}, silent: map[string]string{}, first: map[string]address.Address{}, left: map[string]int{},
 	}
 	seen := map[string]bool{}
@@ -197,8 +197,8 @@ func (s *Survey) try(ctx context.Context, probe *address.Address) {
 		s.failed[probe.Origin()] = "the run was stopped"
 	case fact.Failure != nil:
 		s.failed[scope(probe)] = fact.Failure.Text
-	case fact.Status == http.StatusForbidden:
-		s.barred[probe.Origin()] = true
+	case fact.Status == http.StatusForbidden, fact.Status == http.StatusInternalServerError:
+		s.barred[probe.Origin()] = fact.Status
 	case hides(fact.Status), fact.Status == http.StatusBadGateway, fact.Status == http.StatusGatewayTimeout:
 		s.failed[scope(probe)] = "it answers " + strconv.Itoa(fact.Status)
 	case fact.Page != nil:
@@ -237,8 +237,8 @@ func (s *Survey) Notes() []string {
 	var said []string
 
 	for _, origin := range s.hosts {
-		if s.barred[origin] {
-			said = append(said, origin+" answers 403 for an address that does not exist, so error pages with status 200 were known by their title only")
+		if status := s.barred[origin]; status != 0 {
+			said = append(said, origin+" answers "+strconv.Itoa(status)+" for an address that does not exist, so error pages with status 200 were known by their title only")
 		}
 
 		if left := s.left[origin]; left > 0 {

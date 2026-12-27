@@ -4,8 +4,12 @@ package page
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -21,37 +25,57 @@ import (
 // longestTitle is how much of a title or a headline is kept.
 const longestTitle = 200
 
+var errSum = errors.New("a sum has another length")
+
 // Sum tells texts apart without keeping them.
 type Sum [sha256.Size]byte
+
+// MarshalText writes the sum in hexadecimal digits.
+func (s Sum) MarshalText() ([]byte, error) { return hex.AppendEncode(nil, s[:]), nil }
+
+// UnmarshalText reads what MarshalText wrote.
+func (s *Sum) UnmarshalText(text []byte) error {
+	if hex.DecodedLen(len(text)) != len(s) {
+		return errSum
+	}
+
+	if _, err := hex.Decode(s[:], text); err != nil {
+		return fmt.Errorf("read a sum: %w", err)
+	}
+
+	return nil
+}
 
 // Page is what is kept of a page.
 type Page struct {
 	// Refresh is where the page sends its visitors by itself, when that is another address.
-	Refresh *address.Address
+	Refresh *address.Address `json:"refresh,omitzero"`
 	// Title is what stands in the bar of a browser.
-	Title string
+	Title string `json:"title,omitzero"`
 	// Headline is the first heading.
-	Headline string
+	Headline string `json:"headline,omitzero"`
 	// NoIndex says where search engines are told to leave the page out.
-	NoIndex string
+	NoIndex string `json:"noindex,omitzero"`
 	// Error is the title or the headline that says there is no such page.
-	Error string
+	Error string `json:"error,omitzero"`
+	// Unclear is something that the page says to a browser or a search engine, and that nobody can read.
+	Unclear string `json:"unclear,omitzero"`
 	// Block is the title or the header that says that a robot was stopped, or that the site is closed.
-	Block string
+	Block string `json:"block,omitzero"`
 	// Canonical are the addresses that the page calls the original, when they are not its own.
-	Canonical []address.Address
-	// Text is the sum of all that can be read.
-	Text Sum
+	Canonical []address.Address `json:"canonical,omitzero"`
+	// Text is the sum of all that can be read, or of the start of a file that is no page.
+	Text Sum `json:"text,omitzero"`
 	// Shape is the sum of the text without what may differ on an error page: numbers, and words of the address.
-	Shape Sum
+	Shape Sum `json:"shape,omitzero"`
 	// Empty tells that there is nothing to see without JavaScript.
-	Empty bool
+	Empty bool `json:"empty,omitzero"`
 	// Unlike tells that this is a page where the address promises a file.
-	Unlike bool
+	Unlike bool `json:"unlike,omitzero"`
 	// Cut tells that not all of the page could be read.
-	Cut bool
+	Cut bool `json:"cut,omitzero"`
 	// HTML tells that this is a web page and no other file.
-	HTML bool
+	HTML bool `json:"html,omitzero"`
 }
 
 // Source is an answer with status 200.
@@ -59,7 +83,7 @@ type Source struct {
 	At     *address.Address
 	Header http.Header
 	Body   []byte
-	// HTML tells that the body is a web page. Of other files there is no body.
+	// HTML tells that the body is a web page. Of other files it is only the start.
 	HTML bool
 	Cut  bool
 	// Empty tells that nothing at all was sent.
@@ -80,10 +104,17 @@ func Read(source *Source) *Page {
 	reader.header(source.Header)
 
 	if !source.HTML {
+		reader.page.Text = sha256.Sum256(source.Body)
+		reader.page.Shape = reader.page.Text
+
+		if isText(source.Header.Get("Content-Type")) {
+			reader.page.Shape = shape(string(source.Body), ownWords(source.At))
+		}
+
 		return reader.page
 	}
 
-	reader.page.Unlike = source.Header.Get("Content-Type") != "" && promisesFile(source.At.Path())
+	reader.page.Unlike = source.Header.Get("Content-Type") != "" && PromisesFile(source.At.Path())
 
 	if root := parse(source); root != nil {
 		reader.walk(root)
@@ -94,6 +125,12 @@ func Read(source *Source) *Page {
 	reader.finish()
 
 	return reader.page
+}
+
+func isText(kind string) bool {
+	kind, _, _ = strings.Cut(strings.ToLower(kind), ";")
+
+	return strings.HasPrefix(kind, "text/") || strings.Contains(kind, "json") || strings.Contains(kind, "xml")
 }
 
 func parse(source *Source) *html.Node {
@@ -111,11 +148,14 @@ func parse(source *Source) *html.Node {
 	return root
 }
 
-func promisesFile(at string) bool {
-	return slices.Contains([]string{
-		".pdf", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".ico", ".zip", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
-		".mp3", ".mp4", ".csv", ".xml", ".json", ".txt", ".css", ".js",
-	}, strings.ToLower(path.Ext(at)))
+// PromisesFile tells whether the name in a path is that of a document, a picture or a sound. Names such as vue.js and
+// File:Logo.png are also those of pages.
+func PromisesFile(at string) bool {
+	name := path.Base(at)
+
+	return !strings.Contains(name, ":") && slices.Contains([]string{
+		".pdf", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".zip", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".mp3", ".mp4", ".csv",
+	}, strings.ToLower(path.Ext(name)))
 }
 
 func (r *reader) header(header http.Header) {
@@ -126,10 +166,9 @@ func (r *reader) header(header http.Header) {
 	}
 
 	for _, value := range header.Values("Link") {
-		for link := range strings.SplitSeq(value, ",") {
-			target, rest, found := strings.Cut(strings.TrimSpace(link), ">")
-			if found && strings.HasPrefix(target, "<") && isCanonical(rest) {
-				r.canonical(target[1:])
+		for _, link := range links(value) {
+			if isCanonical(link.parameters) {
+				r.canonical(link.target)
 			}
 		}
 	}
@@ -138,6 +177,33 @@ func (r *reader) header(header http.Header) {
 
 	if header.Get("Cf-Mitigated") != "" {
 		r.page.Block = "cf-mitigated: " + header.Get("Cf-Mitigated")
+	}
+}
+
+type link struct{ target, parameters string }
+
+// links reads the header Link. The addresses in it can hold commas and semicolons.
+func links(value string) []link {
+	var found []link
+
+	for {
+		_, rest, more := strings.Cut(value, "<")
+		if !more {
+			return found
+		}
+
+		target, rest, closed := strings.Cut(rest, ">")
+		if !closed {
+			return found
+		}
+
+		end := strings.IndexByte(rest, '<')
+		if end < 0 {
+			end = len(rest)
+		}
+
+		found = append(found, link{target, strings.TrimRight(rest[:end], ", \t")})
+		value = rest[end:]
 	}
 }
 
@@ -303,7 +369,13 @@ func (r *reader) canonical(target string) {
 	}
 
 	named, err := r.base.Resolve(target)
-	if err != nil || named.Key() == r.at.Key() {
+	if err != nil {
+		r.page.Unclear = "an original address that cannot be read"
+
+		return
+	}
+
+	if named.Key() == r.at.Key() {
 		return
 	}
 
@@ -312,28 +384,58 @@ func (r *reader) canonical(target string) {
 	}
 }
 
-// refresh reads a value such as "0; url=/other". Without an address the page only loads itself again.
+// refresh reads a value such as "0; url=/other" the way a browser does. Without an address the page only loads itself again.
 func (r *reader) refresh(value string) {
-	_, target, found := strings.Cut(strings.ReplaceAll(value, ",", ";"), ";")
-	if !found || r.page.Refresh != nil {
+	target := refreshTarget(value)
+	if target == "" || r.page.Refresh != nil {
 		return
 	}
 
-	target = strings.TrimSpace(target)
-	if len(target) >= 3 && strings.EqualFold(target[:3], "url") {
-		if rest, found := strings.CutPrefix(strings.TrimSpace(target[3:]), "="); found {
-			target = strings.TrimSpace(rest)
+	next, err := r.base.Resolve(target)
+
+	switch {
+	case err != nil:
+		r.page.Unclear = "a refresh to an address that cannot be read"
+	case next.Key() != r.at.Key():
+		r.page.Refresh = &next
+	}
+}
+
+func refreshTarget(value string) string {
+	rest := strings.TrimLeft(strings.TrimSpace(value), "0123456789.")
+	if rest == strings.TrimSpace(value) {
+		return ""
+	}
+
+	target := strings.TrimSpace(rest)
+	separated := strings.TrimLeft(target, ";,")
+
+	// Something other than a separator follows the number, so a browser passes over the whole value.
+	if target == rest && separated == target {
+		return ""
+	}
+
+	if separated != target {
+		target = strings.TrimSpace(target[1:])
+	}
+
+	if name := "url"; len(target) >= len(name) && strings.EqualFold(target[:len(name)], name) {
+		if behind, found := strings.CutPrefix(strings.TrimSpace(target[len(name):]), "="); found {
+			target = strings.TrimSpace(behind)
 		}
 	}
 
-	target = strings.Trim(target, `"'`)
-	if target == "" {
-		return
+	return unquoted(target)
+}
+
+func unquoted(text string) string {
+	if text == "" || text[0] != '"' && text[0] != '\'' {
+		return text
 	}
 
-	if next, err := r.base.Resolve(target); err == nil && next.Key() != r.at.Key() {
-		r.page.Refresh = &next
-	}
+	inner, _, _ := strings.Cut(text[1:], text[:1])
+
+	return strings.TrimSpace(inner)
 }
 
 func (r *reader) finish() {
@@ -341,11 +443,12 @@ func (r *reader) finish() {
 	whole := r.page.Title + "\n" + strings.Join(words, " ")
 
 	r.page.Text = sha256.Sum256([]byte(whole))
-	r.page.Shape = shape(whole, r.at)
+	own := ownWords(r.at)
+	r.page.Shape = shape(whole, own)
 	r.page.Empty = len(words) == 0 && !r.pictures
 
 	for _, line := range []string{r.page.Title, r.page.Headline} {
-		if r.page.Error == "" && saysMissing(line) {
+		if r.page.Error == "" && saysMissing(line, own) {
 			r.page.Error = line
 		}
 
@@ -356,14 +459,7 @@ func (r *reader) finish() {
 }
 
 // shape leaves out what an error page repeats or counts.
-func shape(text string, at *address.Address) Sum {
-	query, _ := at.Query()
-	own := map[string]bool{}
-
-	for _, word := range split(at.Path() + " " + query) {
-		own[word] = true
-	}
-
+func shape(text string, own map[string]bool) Sum {
 	var left strings.Builder
 
 	for _, word := range split(text) {
@@ -373,6 +469,23 @@ func shape(text string, at *address.Address) Sum {
 	}
 
 	return sha256.Sum256([]byte(left.String()))
+}
+
+func ownWords(at *address.Address) map[string]bool {
+	query, _ := at.Query()
+	own := map[string]bool{}
+
+	for _, text := range []string{at.Path(), strings.ReplaceAll(query, "+", " ")} {
+		if plain, err := url.PathUnescape(text); err == nil {
+			text = plain
+		}
+
+		for _, word := range split(text) {
+			own[word] = true
+		}
+	}
+
+	return own
 }
 
 func split(text string) []string {

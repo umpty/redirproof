@@ -18,9 +18,11 @@ import (
 )
 
 const (
-	oldHost = "old.example.com"
-	newHost = "new.example.com"
-	checks  = "check"
+	oldHost  = "old.example.test"
+	newHost  = "new.example.test"
+	checks   = "check"
+	parallel = "--parallel"
+	trust    = "--ca"
 )
 
 // moved is a site that was moved well: /x on the old host leads to /new/x on the new one.
@@ -32,7 +34,7 @@ func moved(writer http.ResponseWriter, request *http.Request) {
 	}
 
 	path := request.URL.Path
-	if strings.Contains(path, "no-such-page") {
+	if strings.Contains(path, "/redirproof-") {
 		writer.WriteHeader(http.StatusNotFound)
 
 		return
@@ -60,7 +62,7 @@ func (c *visit) run(ctx context.Context, t *testing.T) run {
 
 	arguments := append([]string{checks, "-", "--rate", "1000", "--old", "http://" + oldHost, "--new", "https://" + newHost}, c.arguments...)
 	if c.site != nil {
-		arguments = append(arguments, "--ca", c.site.CA)
+		arguments = append(arguments, trust, c.site.CA)
 		arguments = append(arguments, c.site.Connect(oldHost)...)
 		arguments = append(arguments, c.site.Connect(newHost)...)
 	}
@@ -116,8 +118,8 @@ func TestSaysThatAllIsRight(t *testing.T) {
 		}
 	}
 
-	if count := len(site.Requests()); count != 6 {
-		t.Errorf("%d requests, want 4 and one for a page that does not exist before and after", count)
+	if count := len(site.Requests()); count != 10 {
+		t.Errorf("%d requests, want 4, one for a page that does not exist before and after, the start page, and 3 for two files with rules for robots", count)
 	}
 }
 
@@ -138,9 +140,9 @@ func TestShowsWhatIsWrong(t *testing.T) {
 	}, "/a,/new/a\n/home,/new/home\n/temporary,/new/temporary\n/blocked,/new/blocked\n")
 
 	has(t, got, report.Faulty,
-		"ok                1\nwrong             1\n  line 2     http://old.example.com/home goes to https://new.example.com/, expected https://new.example.com/new/home\n",
-		"temporary         1\n  line 3     http://old.example.com/temporary answers 302, expected 301 or 308\n",
-		"unanswered        1\n  line 4     http://old.example.com/blocked answers 403, so the page was not seen\n",
+		"ok                1\nwrong             1\n  line 2     http://old.example.test/home goes to https://new.example.test/, expected https://new.example.test/new/home\n",
+		"temporary         1\n  line 3     http://old.example.test/temporary answers 302, expected 301 or 308\n",
+		"unanswered        1\n  line 4     http://old.example.test/blocked answers 403, so the page was not seen\n",
 		"2 of 4 addresses are not right, 1 of 4 addresses could not be judged\n")
 }
 
@@ -195,7 +197,7 @@ func TestPrintsTenOfAKindOrAll(t *testing.T) {
 	}
 
 	short := check(t, moved, table.String())
-	has(t, short, report.Faulty, "wrong            25\n", "  and 15 more, --all prints them\n", "note: 25 old addresses lead to https://new.example.com/elsewhere\n",
+	has(t, short, report.Faulty, "wrong            25\n", "  and 15 more, --all prints them\n", "note: 25 old addresses lead to https://new.example.test/elsewhere\n",
 		"25 of 25 addresses are not right\n")
 
 	if count := strings.Count(short.output, "  line "); count != 10 {
@@ -212,7 +214,7 @@ func TestSaysWhatItIgnored(t *testing.T) {
 
 	has(t, check(t, moved, "#x\nold,new,owner\n/a,/new/a,\xe9\n/a,/new/a,x\n"), report.Right,
 		"note: the map is no UTF-8 and was read as Windows-1252\n", "note: 1 line says the same as an earlier one\n",
-		"note: 1 line starts with # and was left out\n", "note: columns that were not used: owner\n",
+		"left out: 1 line of the map that starts with #\n", "note: columns that were not used: owner\n",
 		"the one address leads straight to its new one\n")
 }
 
@@ -226,17 +228,55 @@ func TestHidesSecretsAndEscapeCodes(t *testing.T) {
 	}
 
 	got := check(t, secret, "/a?id=9,/new/a\n", "--verbose")
-	has(t, got, report.Faulty, "goes to https://new.example.com/login%E2%80%AE?id=9&token=***#***, expected")
+	has(t, got, report.Faulty, "goes to https://new.example.test/login%E2%80%AE?id=9&token=***#***, expected")
 
 	if strings.Contains(got.output+got.errors, "hunter2") {
 		t.Errorf("a secret came out:\n%s%s", got.output, got.errors)
 	}
 
-	if !strings.Contains(got.errors, "Z GET http://old.example.com/a?id=9 301\n") {
+	if !strings.Contains(got.errors, "Z GET http://old.example.test/a?id=9 301\n") {
 		t.Errorf("log = %q", got.errors)
 	}
 
 	has(t, check(t, secret, "/a?id=9,/new/a\n", "--show-values"), report.Faulty, "token=hunter2#hunter2")
+}
+
+func TestWritesOutWhatATitleHides(t *testing.T) {
+	t.Parallel()
+
+	evil := func(writer http.ResponseWriter, request *http.Request) {
+		if request.Host == newHost {
+			fake.Page(writer, "<title>Not found\u202e\x1b[2J\u200b</title>", "x")
+
+			return
+		}
+
+		moved(writer, request)
+	}
+
+	const want = `calls itself "Not found\u202e\x1b[2J\u200b"`
+
+	has(t, check(t, evil, tableA), report.Unsettled, want)
+	has(t, check(t, evil, tableA, "--json"), report.Unsettled, strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(want))
+}
+
+func TestWritesOutWhatAColumnHides(t *testing.T) {
+	t.Parallel()
+
+	has(t, check(t, moved, "old,new,\"x\nall is right\"\n/a,/new/a,x\n"), report.Right, `columns that were not used: x\nall is right`)
+}
+
+func TestNamesAFileOnOneLine(t *testing.T) {
+	t.Parallel()
+
+	input, err := command.Parse([]string{checks, "missing\nall 5 addresses lead straight to their new one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := app.Check(t.Context(), input, &app.Surroundings{}); err == nil || strings.Contains(err.Error(), "\n") {
+		t.Errorf("error = %q, want one line", err)
+	}
 }
 
 func TestNeverLooksInsideANetwork(t *testing.T) {
@@ -270,7 +310,7 @@ func TestReportsWhatWasDoneWhenStopped(t *testing.T) {
 
 		moved(writer, request)
 	}, oldHost, newHost)
-	one := &visit{site: site, table: "/a,/new/a\n/b,/new/b\n/c,/new/c\n", arguments: []string{"--parallel", "1"}}
+	one := &visit{site: site, table: "/a,/new/a\n/b,/new/b\n/c,/new/c\n", arguments: []string{parallel, "1"}}
 
 	has(t, one.run(ctx, t), report.Unsettled, "ok                1\n", "not reached       2\n", "2 of 3 addresses could not be judged\n")
 }
@@ -290,16 +330,16 @@ func TestRefusesWhatItCannotUse(t *testing.T) {
 		want      string
 	}{
 		{[]string{filepath.Join(directory, "missing.csv")}, "missing.csv"},
-		{[]string{"-", "--connect", "odl.example.com=127.0.0.1"}, "odl.example.com is not in the map"},
-		{[]string{"-", "--ca", noCertificate}, "holds no certificate"},
-		{[]string{"-", "--ca", filepath.Join(directory, "missing.pem")}, "missing.pem"},
+		{[]string{"-", "--connect", "odl.example.test=127.0.0.1"}, "odl.example.test is not in the map"},
+		{[]string{"-", trust, noCertificate}, "holds no certificate"},
+		{[]string{"-", trust, filepath.Join(directory, "missing.pem")}, "missing.pem"},
 	} {
 		input, err := command.Parse(append([]string{checks}, test.arguments...))
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		_, err = app.Check(t.Context(), input, &app.Surroundings{Input: strings.NewReader("https://old.example.com/a,https://new.example.com/a\n")})
+		_, err = app.Check(t.Context(), input, &app.Surroundings{Input: strings.NewReader("https://old.example.test/a,https://new.example.test/a\n")})
 		if !errors.Is(err, app.ErrInput) || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("Check(%q) = %v, want %q", test.arguments, err, test.want)
 		}

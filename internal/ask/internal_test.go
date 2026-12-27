@@ -56,8 +56,8 @@ func TestRestsWhenAskedTo(t *testing.T) {
 		}
 
 		time.Sleep(300 * time.Millisecond)
-		pace.rest(begin.Add(time.Minute))
-		pace.rest(begin.Add(time.Second))
+		pace.refused(begin.Add(time.Minute))
+		pace.refused(begin.Add(time.Second))
 
 		early := 0
 
@@ -93,6 +93,18 @@ func TestNeverGoesFasterThanAllowed(t *testing.T) {
 
 	if pace.interval != usual {
 		t.Errorf("interval after the trouble = %v, want %v", pace.interval, usual)
+	}
+
+	for range 4 {
+		pace.refused(time.Now().Add(time.Minute))
+	}
+
+	for range 10 * calm {
+		pace.fine()
+	}
+
+	if pace.interval != 2*usual {
+		t.Errorf("interval after a refusal = %v, want %v for good", pace.interval, 2*usual)
 	}
 }
 
@@ -155,7 +167,7 @@ func TestKnowsPublicAddresses(t *testing.T) {
 		"169.254.169.254": false, "100.64.0.1": false, "0.0.0.0": false, "0.1.2.3": false, "224.0.0.1": false, "255.255.255.255": false,
 		"198.18.0.1": false, "192.0.2.1": false, "::1": false, "::": false, "fe80::1": false, "fe80::1%en0": false, "fd00::1": false,
 		"ff02::1": false, "::ffff:127.0.0.1": false, "::ffff:169.254.169.254": false, "64:ff9b::a9fe:a9fe": false,
-		"64:ff9b:1::1": false, "2002:7f00:1::1": false, "2001:db8::1": false,
+		"64:ff9b:1::1": false, "2002:7f00:1::1": false, "2001:db8::1": false, "fec0::1": false, "::127.0.0.1": false, "::10.0.0.1": false, "::ffff:0:10.0.0.1": false,
 	} {
 		if got := public(netip.MustParseAddr(text)); got != want {
 			t.Errorf("public(%s) = %t, want %t", text, got, want)
@@ -185,7 +197,8 @@ func TestFindsThePlaceOfAHost(t *testing.T) {
 		{host: "b.example", port: "443", want: "[::1]:8443", named: true},
 		{host: "b.example", port: "80", refused: true},
 		{host: "c.example", port: "443", want: "staging:8080", named: true},
-		{host: "www.a.example", port: "443", want: "www.a.example:443"},
+		{host: "www.a.example", port: "443", refused: true},
+		{host: "d.example", port: "443", want: "d.example:443"},
 	} {
 		where, err := find(rules, test.host, test.port)
 		if where.address != test.want || where.named != test.named || (err != nil) != test.refused {

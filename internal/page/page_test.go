@@ -108,12 +108,35 @@ func TestFindsAnotherCanonicalAddress(t *testing.T) {
 	}
 }
 
+func TestSplitsLinksOutsideAnAddress(t *testing.T) {
+	t.Parallel()
+
+	const link = `</1,99,other;x.html>; rel="canonical"; title="a, b", </next>; rel=next`
+	if got := canonical(read(t, head(""), "Link", link)); got != "https://www.example.com/1,99,other;x.html" {
+		t.Errorf("canonical = %q", got)
+	}
+}
+
+func TestSaysWhatNobodyCanRead(t *testing.T) {
+	t.Parallel()
+
+	for _, tags := range []string{
+		`<link rel=canonical href="https:///b">`, `<link rel=canonical href="https://me:x@www.example.com/shop/a">`,
+		`<meta http-equiv=refresh content="0;url=javascript:go()">`,
+	} {
+		if read(t, head(tags)).Unclear == "" {
+			t.Errorf("%s passed for nothing", tags)
+		}
+	}
+}
+
 func TestFindsARefreshToElsewhere(t *testing.T) {
 	t.Parallel()
 
 	for content, want := range map[string]string{
 		"0; url=/b": letterB, "0;URL='/b'": letterB, "5, url = b": besideIt,
-		"0;/b": letterB, "30": "", "0; url=": "", "60; url=/shop/a": "", "60; url=https://www.example.com:443/shop/a#x": "",
+		"0;/b": letterB, "0 url=/b": letterB, "0,/b": letterB, "0 ; url='/b' x": letterB, "0;url=/1,20": "https://www.example.com/1,20",
+		"60;url=/shop/a?": "https://www.example.com/shop/a?", "x;url=/b": "", "0x;url=/b": "", "url=/b": "", "30": "", "0; url=": "", "60; url=/shop/a": "", "60; url=https://www.example.com:443/shop/a#x": "",
 	} {
 		for _, got := range []*page.Page{read(t, head(`<meta http-equiv="Refresh" content="`+content+`">`)), read(t, head(""), "Refresh", content)} {
 			found := ""
@@ -135,7 +158,7 @@ func TestKnowsErrorPagesAndRobotChecks(t *testing.T) {
 		"404": missing, "Erreur 404": missing, "Error 404": missing, "404 - Shop": missing, "Page not found | Shop": missing, "Seite nicht gefunden": missing,
 		"Pagina niet gevonden": missing, "Page introuvable": missing, "P\u00e1gina no encontrada": missing, "This product is no longer available": missing,
 		"Just a moment...": blocked, "Attention Required! | Cloudflare": blocked, "Access Denied": blocked, "Site under maintenance": blocked,
-		"Peugeot 404 Coup\u00e9": "", "Lost and found": "", "Room 410": "", "Captain Hook": "", "": "",
+		"Peugeot 404 Coup\u00e9": "", "Lost and found": "", "Room 410": "", "Captain Hook": "", "Rate limits | API docs": "", "Add a CAPTCHA to a form": "", "Access denied errors explained": "", "Maintenance of bikes": "", "": "",
 	} {
 		for _, got := range []*page.Page{read(t, head("<title>"+title+"</title>")), read(t, "<h1><b>"+title+"</b></h1><p>x")} {
 			found := ""
@@ -159,6 +182,20 @@ func TestKnowsErrorPagesAndRobotChecks(t *testing.T) {
 
 	if read(t, head(""), "Cf-Mitigated", "challenge").Block == "" {
 		t.Error("the header of a robot check was missed")
+	}
+}
+
+func TestLetsPageFourHundredAndFourBe(t *testing.T) {
+	t.Parallel()
+
+	at, err := address.Parse("https://www.example.com/news/page/404")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	source := &page.Source{At: &at, Body: []byte("<title>News, page 404</title>"), HTML: true, Header: http.Header{}}
+	if got := page.Read(source).Error; got != "" {
+		t.Errorf("error = %q, and that number is in the address", got)
 	}
 }
 

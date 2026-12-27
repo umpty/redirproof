@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"runtime"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/umpty/redirproof/internal/address"
 	"github.com/umpty/redirproof/internal/ask"
 	"github.com/umpty/redirproof/internal/command"
+	"github.com/umpty/redirproof/internal/known"
 	"github.com/umpty/redirproof/internal/look"
 	"github.com/umpty/redirproof/internal/plain"
 	"github.com/umpty/redirproof/internal/report"
@@ -58,14 +60,14 @@ func Check(ctx context.Context, input *command.Input, around *Surroundings) (rep
 		return report.Unsettled, err
 	}
 
-	known, values := collect(table)
+	places, values := collect(table)
 
 	finder, err := readKnown(input, table)
 	if err != nil {
 		return report.Unsettled, err
 	}
 
-	follower := look.NewFollower(known, input.Hosts)
+	follower := look.NewFollower(places, input.Hosts)
 	err = checkRules(input.Connect, follower)
 	if err != nil {
 		return report.Unsettled, err
@@ -87,6 +89,11 @@ func Check(ctx context.Context, input *command.Input, around *Surroundings) (rep
 
 	follower.Use(client)
 
+	book, err := remember(input, settings, client, around.Version, follower)
+	if err != nil {
+		return report.Unsettled, err
+	}
+
 	watch := newProgress(around, len(turns), input.Rate)
 	rules := &look.Rules{Redirects: input.Redirects, Values: values, Extras: input.Also}
 	survey := look.NewSurvey(follower, table.Rows)
@@ -94,6 +101,7 @@ func Check(ctx context.Context, input *command.Input, around *Surroundings) (rep
 
 	results := look.Walk(ctx, follower, turns, rules, input.Parallel, watch.step)
 
+	survey.AskRobots(ctx, results, input.Parallel)
 	survey.AskAgain(ctx, input.Parallel)
 	survey.Compare(results, values)
 
@@ -103,10 +111,37 @@ func Check(ctx context.Context, input *command.Input, around *Surroundings) (rep
 
 	watch.end()
 
-	said := slices.Concat(notes(table, input, values), survey.Notes(), finder.Notes(), manners(input.Also, skipped))
-	found := &report.Report{Results: results, Addresses: len(table.Rows), Values: values, All: input.All, Quiet: input.Quiet, Notes: said, Known: missing(finder, input, turns)}
+	found := &report.Report{
+		Results: results, Addresses: len(table.Rows), Values: values, All: input.All, Quiet: input.Quiet, Version: around.Version,
+		Requests: client.Asked(), Left: left(table, finder), Known: missing(finder, input, turns),
+		Notes: slices.Concat(notes(table, input, values), survey.Notes(), files(results), finder.Notes(), manners(input.Also, skipped)),
+	}
 
-	return found.Outcome(), found.Text(around.Output)
+	if book != nil {
+		found.Notes = append(found.Notes, finish(book, input.Resume, results)...)
+	}
+
+	return found.Outcome(), write(found, input, around)
+}
+
+func write(found *report.Report, input *command.Input, around *Surroundings) error {
+	switch {
+	case input.JSON:
+		return found.JSON(around.Output) //nolint:wrapcheck // it says what it was doing
+	case input.CSV:
+		return errors.Join(found.CSV(around.Output), found.Remarks(around.Errors))
+	default:
+		return found.Text(around.Output) //nolint:wrapcheck // it says what it was doing
+	}
+}
+
+// unusable names the file that stops the run. A name with a line break in it could pass for a line of the program.
+func unusable(name string, err error) error {
+	if about, ok := errors.AsType[*fs.PathError](err); ok {
+		err = about.Err
+	}
+
+	return fmt.Errorf("%w: %s: %w", ErrInput, plain.Text(name), err)
 }
 
 func readMap(input *command.Input, around *Surroundings) (*sheet.Sheet, error) {
@@ -115,7 +150,7 @@ func readMap(input *command.Input, around *Surroundings) (*sheet.Sheet, error) {
 	if input.Argument != stdin {
 		file, err := os.Open(input.Argument)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrInput, err)
+			return nil, unusable(input.Argument, err)
 		}
 
 		defer file.Close() //nolint:errcheck // it was only read
@@ -125,23 +160,23 @@ func readMap(input *command.Input, around *Surroundings) (*sheet.Sheet, error) {
 
 	table, err := sheet.Read(from, sheet.Sites{Old: input.Old, New: input.New})
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrInput, input.Argument, err)
+		return nil, unusable(input.Argument, err)
 	}
 
 	return table, nil
 }
 
-func collect(table *sheet.Sheet) (known []address.Address, values address.Values) {
+func collect(table *sheet.Sheet) (places []address.Address, values address.Values) {
 	values = address.Values{}
 
 	for index := range table.Rows {
 		row := &table.Rows[index]
 
-		known = append(known, row.Old)
+		places = append(places, row.Old)
 		values.Add(&row.Old)
 
 		if row.Want.Gone == 0 {
-			known = append(known, row.Want.New)
+			places = append(places, row.Want.New)
 			values.Add(&row.Want.New)
 		}
 	}
@@ -149,7 +184,7 @@ func collect(table *sheet.Sheet) (known []address.Address, values address.Values
 	// This one comes from --also query.
 	values["redirproof"] = true
 
-	return known, values
+	return places, values
 }
 
 // checkRules refuses a rule for a host that is not there, because with a typing error the public server would be tested.
@@ -202,7 +237,7 @@ func settle(input *command.Input, around *Surroundings, values address.Values, f
 
 	pem, err := os.ReadFile(input.CA)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInput, err)
+		return nil, unusable(input.CA, err)
 	}
 
 	if settings.Roots, err = x509.SystemCertPool(); err != nil {
@@ -210,7 +245,7 @@ func settle(input *command.Input, around *Surroundings, values address.Values, f
 	}
 
 	if !settings.Roots.AppendCertsFromPEM(pem) {
-		return nil, fmt.Errorf("%w: %s %w", ErrInput, input.CA, errNoCertificate)
+		return nil, unusable(input.CA, errNoCertificate)
 	}
 
 	return settings, nil
@@ -219,29 +254,29 @@ func settle(input *command.Input, around *Surroundings, values address.Values, f
 func readLogins(name string, follower *look.Follower) (ask.Logins, error) {
 	file, err := os.Open(name) //nolint:gosec // the user names this file
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInput, err)
+		return nil, unusable(name, err)
 	}
 
 	defer file.Close() //nolint:errcheck // it was only read
 
 	about, err := file.Stat()
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInput, err)
+		return nil, unusable(name, err)
 	}
 
 	const others = 0o077
 	if runtime.GOOS != "windows" && about.Mode().IsRegular() && about.Mode().Perm()&others != 0 {
-		return nil, fmt.Errorf("%w: %s %w: chmod 600 %s", ErrInput, name, errReadable, plain.Quote(name))
+		return nil, unusable(name, fmt.Errorf("%w: chmod 600 %s", errReadable, plain.Quote(name)))
 	}
 
 	logins, sites, err := ask.ReadLogins(file)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrInput, name, err)
+		return nil, unusable(name, err)
 	}
 
 	for index := range sites {
 		if !follower.Inside(sites[index].Host()) {
-			return nil, fmt.Errorf("%w: %s: %s %w", ErrInput, name, sites[index].Host(), errUnknownSite)
+			return nil, unusable(name, fmt.Errorf("%s %w", sites[index].Host(), errUnknownSite))
 		}
 	}
 
@@ -270,6 +305,38 @@ func manners(also []look.Extra, skipped map[look.Extra]int) []string {
 	return said
 }
 
+// left is what the user left out, in the map or with --ignore.
+func left(table *sheet.Sheet, finder *known.Finder) []string {
+	var said []string
+
+	if table.Comments > 0 {
+		said = append(said, plain.Count(table.Comments, "line of the map that starts", "lines of the map that start")+" with #")
+	}
+
+	if count := finder.Ignored(); count > 0 {
+		said = append(said, plain.Count(count, "known address", "known addresses")+" by --ignore")
+	}
+
+	return said
+}
+
+// files says that a file is not read to its end, so that nobody takes it for whole.
+func files(results []look.Result) []string {
+	count := 0
+
+	for index := range results {
+		if way := results[index].Way; way != nil && way.Last.Page != nil && !way.Last.Page.HTML && way.Last.Page.Cut {
+			count++
+		}
+	}
+
+	if count == 0 {
+		return nil
+	}
+
+	return []string{"read only the first 64 kB of " + plain.Count(count, "file that is", "files that are") + " no web page"}
+}
+
 func notes(table *sheet.Sheet, input *command.Input, values address.Values) []string {
 	var said []string
 
@@ -279,11 +346,6 @@ func notes(table *sheet.Sheet, input *command.Input, values address.Values) []st
 
 	if table.Repeated > 0 {
 		said = append(said, plain.Count(table.Repeated, "line says", "lines say")+" the same as an earlier one")
-	}
-
-	if table.Comments > 0 {
-		said = append(said, plain.Count(table.Comments, "line starts", "lines start")+" with # and "+
-			plain.Choose(table.Comments, "was", "were")+" left out")
 	}
 
 	if len(table.Ignored) > 0 {

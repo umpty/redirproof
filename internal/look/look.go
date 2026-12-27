@@ -16,6 +16,13 @@ import (
 // farthest is how many redirects are followed. Search engines stop there too.
 const farthest = 10
 
+// These are the headers by which a server tells visitors apart.
+const (
+	byAgent    = "user-agent"
+	byLanguage = "accept-language"
+	byCookie   = "cookie"
+)
+
 // Asker sends one request.
 type Asker interface {
 	Get(ctx context.Context, to *address.Address, as *ask.Visitor) (*ask.Answer, error)
@@ -23,16 +30,18 @@ type Asker interface {
 
 // Fact is what is kept of an answer.
 type Fact struct {
-	Failure *ask.Failure
+	Failure *ask.Failure `json:"-"`
 	// Next is where a redirect leads.
-	Next *address.Address
+	Next *address.Address `json:"next,omitempty"`
 	// Broken says why the target of a redirect cannot be used.
-	Broken string
+	Broken string `json:"broken,omitempty"`
 	// Page is what an answer with status 200 holds.
-	Page *page.Page
+	Page *page.Page `json:"page,omitempty"`
+	// Robots are the rules in a robots.txt.
+	Robots *page.Robots `json:"-"`
 	// Varies are the headers of a visitor that a redirect depends on, as it says itself.
-	Varies []string
-	Status int
+	Varies []string `json:"varies,omitempty"`
+	Status int      `json:"status"`
 }
 
 // Redirects tells whether a browser goes on from here.
@@ -81,6 +90,7 @@ type entry struct {
 
 // Follower follows redirects, and asks for each address only once.
 type Follower struct {
+	keep   func(key string, fact *Fact)
 	asker  Asker
 	inside map[string]bool
 	seen   map[string]*entry
@@ -94,7 +104,7 @@ func NewFollower(known []address.Address, extra []string) *Follower {
 	for index := range known {
 		host := known[index].Host()
 		follower.inside[host] = true
-		follower.inside[sibling(host)] = true
+		follower.inside[address.Sibling(host)] = true
 	}
 
 	for _, host := range extra {
@@ -104,16 +114,19 @@ func NewFollower(known []address.Address, extra []string) *Follower {
 	return follower
 }
 
-func sibling(host string) string {
-	if bare, found := strings.CutPrefix(host, "www."); found {
-		return bare
-	}
-
-	return "www." + host
-}
-
 // Use says who sends the requests.
 func (f *Follower) Use(asker Asker) { f.asker = asker }
+
+// Keep gives every answer that says something about a page to the function, with the key that Recall takes.
+func (f *Follower) Keep(keep func(key string, fact *Fact)) { f.keep = keep }
+
+// Recall takes an answer of an earlier run for the answer of now.
+func (f *Follower) Recall(key string, fact *Fact) {
+	done := make(chan struct{})
+	close(done)
+
+	f.seen[key] = &entry{done: done, fact: fact}
+}
 
 // Inside tells whether a host may be asked.
 func (f *Follower) Inside(host string) bool { return f.inside[host] }
@@ -179,7 +192,7 @@ func (f *Follower) Look(ctx context.Context, at *address.Address, as *ask.Visito
 			return nil, err //nolint:wrapcheck // it only says that the run was stopped
 		}
 
-		return learn(at, answer), nil
+		return learn(at, as, answer), nil
 	}
 
 	key := as.Name + " " + at.Written()
@@ -204,13 +217,23 @@ func (f *Follower) Look(ctx context.Context, at *address.Address, as *ask.Visito
 	var answer *ask.Answer
 
 	if answer, found.err = f.asker.Get(ctx, at, as); found.err == nil {
-		found.fact = learn(at, answer)
+		found.fact = learn(at, as, answer)
+
+		if f.keep != nil && lasts(key, found.fact) {
+			f.keep(key, found.fact)
+		}
 	}
 
 	return found.fact, found.err
 }
 
-func learn(at *address.Address, answer *ask.Answer) *Fact {
+// lasts tells whether an answer is worth keeping for a later run.
+func lasts(key string, fact *Fact) bool {
+	return fact.Failure == nil && !hides(fact.Status) && fact.Status < http.StatusInternalServerError && !strings.Contains(key, nowhere) && !strings.HasPrefix(key, ask.Robot().Name+" ") &&
+		(fact.Page == nil || fact.Page.Block == "" && fact.Page.Unclear == "" && !fact.Page.Cut)
+}
+
+func learn(at *address.Address, as *ask.Visitor, answer *ask.Answer) *Fact {
 	fact := &Fact{Failure: answer.Failure, Status: answer.Status}
 	if fact.Failure != nil {
 		return fact
@@ -219,6 +242,10 @@ func learn(at *address.Address, answer *ask.Answer) *Fact {
 	if isRedirect(answer.Status) {
 		fact.follow(at, answer.Header)
 		fact.Varies = varies(answer.Header)
+	}
+
+	if answer.Status == http.StatusOK && as.Whole {
+		fact.Robots = readRobots(answer.Body)
 	}
 
 	if answer.Status == http.StatusOK {
@@ -236,7 +263,11 @@ func varies(header http.Header) []string {
 	for _, value := range header.Values("Vary") {
 		for part := range strings.SplitSeq(strings.ToLower(value), ",") {
 			name := strings.TrimSpace(part)
-			if slices.Contains([]string{"user-agent", "accept-language", "cookie"}, name) && !slices.Contains(names, name) {
+			if name == "*" {
+				return []string{byAgent, byLanguage, byCookie}
+			}
+
+			if slices.Contains([]string{byAgent, byLanguage, byCookie}, name) && !slices.Contains(names, name) {
 				names = append(names, name)
 			}
 		}

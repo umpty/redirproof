@@ -3,6 +3,7 @@ package ask_test
 import (
 	"compress/gzip"
 	"context"
+	"crypto/rand"
 	"crypto/x509"
 	"net"
 	"net/http"
@@ -19,7 +20,7 @@ import (
 )
 
 const (
-	name     = "www.example.com"
+	name     = "www.example.test"
 	patience = 20 * time.Millisecond
 )
 
@@ -149,6 +150,23 @@ func TestWaitsAsLongAsTheServerAsks(t *testing.T) {
 	}
 }
 
+func TestWaitsBeforeItFollowsARedirect(t *testing.T) {
+	t.Parallel()
+
+	site := fake.Start(t, func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Retry-After", "1")
+		fake.Redirect(writer, http.StatusMovedPermanently, "/b")
+	}, name)
+	client := open(t, settings(t, site))
+
+	get(t, client, "http://"+name+"/a")
+	get(t, client, "http://"+name+"/b")
+
+	if requests := site.Requests(); len(requests) != 2 || requests[1].Moment.Sub(requests[0].Moment) < time.Second {
+		t.Errorf("%d requests, want the second one after at least a second", len(requests))
+	}
+}
+
 func TestLeavesAHostAloneThatAsksForTooMuch(t *testing.T) {
 	t.Parallel()
 
@@ -230,7 +248,7 @@ func TestExplainsWhatWentWrong(t *testing.T) {
 		default:
 			hijack(t, writer, strings.TrimPrefix(request.URL.Path, "/"))
 		}
-	}, "other.example.com")
+	}, "other.example.test")
 
 	for _, test := range []struct {
 		target string
@@ -306,30 +324,38 @@ func TestSaysWhenNobodyListens(t *testing.T) {
 	site := fake.Start(t, nil, name)
 	chosen := settings(t, site)
 
-	rule, err := ask.ParseConnect("gone.example.com=" + where)
+	rule, err := ask.ParseConnect("gone.example.test=" + where)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	chosen.Connect = append(chosen.Connect, rule)
-	fails(t, get(t, open(t, chosen), "http://gone.example.com/"), ask.Silent, "no connection: ")
+	fails(t, get(t, open(t, chosen), "http://gone.example.test/"), ask.Silent, "no connection: ")
 }
 
 func TestReadsOnlyTheBeginningOfAHugePage(t *testing.T) {
 	t.Parallel()
 
+	const most = 256
+
+	var sent atomic.Int32
+
 	site := fake.Start(t, func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", strings.TrimPrefix(request.URL.Path, "/"))
 		writer.Header().Set("Content-Encoding", "gzip")
 
+		noise := make([]byte, 1<<20)
+		_, _ = rand.Read(noise)
+
 		packed := gzip.NewWriter(writer)
 		defer packed.Close() //nolint:errcheck // the client leaves early
 
-		zeros := make([]byte, 1<<20)
-		for range 64 {
-			if _, err := packed.Write(zeros); err != nil {
+		for range most {
+			if _, err := packed.Write(noise); err != nil {
 				return
 			}
+
+			sent.Add(1)
 		}
 	}, name)
 	client := open(t, settings(t, site))
@@ -338,7 +364,11 @@ func TestReadsOnlyTheBeginningOfAHugePage(t *testing.T) {
 		t.Errorf("read %d bytes, cut = %t", len(answer.Body), answer.Cut)
 	}
 
-	if answer := get(t, client, "http://"+name+"/application/pdf"); len(answer.Body) != 0 || answer.Cut || answer.Status != http.StatusOK {
+	if count := sent.Load(); count == most {
+		t.Error("the program took all of a page that is far too long")
+	}
+
+	if answer := get(t, client, "http://"+name+"/application/pdf"); len(answer.Body) != 64<<10 || !answer.Cut || answer.Status != http.StatusOK {
 		t.Errorf("read %d bytes of a file that is no page", len(answer.Body))
 	}
 }

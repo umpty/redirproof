@@ -109,6 +109,7 @@ type counter struct {
 	methods   int
 	queries   int
 	unread    int
+	comments  int
 	firstBad  int
 }
 
@@ -172,8 +173,12 @@ func (c *counter) text() string {
 		}
 	}
 
+	if c.comments > 0 {
+		text.WriteString(", left out " + plain.Count(c.comments, "line", "lines") + " with # in front")
+	}
+
 	if c.queries > 0 {
-		text.WriteString(", " + plain.Count(c.queries, "request", "requests") + " with a query that the map does not have counted as the address without it")
+		text.WriteString(", " + plain.Count(c.queries, "request", "requests") + " with a query counted as the address without it")
 	}
 
 	if c.unread > 0 {
@@ -273,6 +278,8 @@ func (f *Finder) line(line string, found []string, isLog bool, count *counter) e
 	case isLog:
 		return f.request(found[1], found[2], count)
 	case strings.HasPrefix(line, "#"):
+		count.comments++
+
 		return nil
 	default:
 		return f.address(line, count)
@@ -334,18 +341,50 @@ func (f *Finder) visited(target string, count *counter) error {
 		return count.bad(err)
 	}
 
-	if _, asks := at.Query(); asks && !f.taken[at.Key()] {
+	bare := at.ReplaceQuery("")
+
+	query, asks := at.Query()
+	if asks && !f.taken[at.Key()] && (onlyTracks(query) || !f.taken[bare.Key()]) {
 		count.queries++
 
-		at = at.ReplaceQuery("")
+		at, asks = bare, false
 	}
 
 	show := at.Written()
 	if !f.open {
 		show = at.Origin() + withoutSecrets(at.Path())
+		if asks {
+			show += "?" + withoutValues(query)
+		}
 	}
 
 	return f.compare(&at, show, count)
+}
+
+// onlyTracks tells whether a query says where a visitor came from, and nothing about the page.
+func onlyTracks(query string) bool {
+	for part := range strings.SplitSeq(strings.ToLower(query), "&") {
+		name, _, _ := strings.Cut(part, "=")
+		if name != "" && !strings.HasPrefix(name, "utm_") && !slices.Contains([]string{"gclid", "fbclid", "msclkid", "dclid", "wbraid", "gbraid"}, name) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func withoutValues(query string) string {
+	parts := strings.Split(query, "&")
+	for index, part := range parts {
+		name, _, found := strings.Cut(part, "=")
+
+		parts[index] = hidden
+		if found {
+			parts[index] = withoutSecrets(name) + "=" + hidden
+		}
+	}
+
+	return strings.Join(parts, "&")
 }
 
 // address takes an address that the user wrote down.
@@ -419,6 +458,11 @@ func (f *Finder) compare(at *address.Address, show string, count *counter) error
 func (f *Finder) differs(at *address.Address) []string {
 	var least []string
 
+	// An address without its query is another page, and close enough to look at the map again.
+	if bare := at.ReplaceQuery(""); bare.Key() != at.Key() && f.taken[bare.Key()] {
+		least = []string{"query"}
+	}
+
 	for index := range f.near[alike(at)] {
 		other := &f.near[alike(at)][index]
 		differs := []string{}
@@ -445,20 +489,70 @@ func (f *Finder) differs(at *address.Address) []string {
 
 // withoutSecrets hides the parts of a path that look like a mail address or a token.
 func withoutSecrets(path string) string {
-	const token = 20
-
 	parts := strings.Split(path, "/")
 	for index, part := range parts {
-		letters := strings.ContainsAny(strings.ToLower(part), "abcdefghijklmnopqrstuvwxyz")
-		digits := strings.ContainsAny(part, "0123456789")
-		whole := strings.Trim(strings.ToLower(part), "0123456789abcdef-") == "" || !strings.ContainsAny(part, "-_.,+")
+		name, behind, found := strings.Cut(part, ";")
 
-		if strings.Contains(part, "@") || strings.Contains(part, "%40") || len(part) >= token && letters && digits && whole {
-			parts[index] = hidden
+		pieces := strings.FieldsFunc(name, func(letter rune) bool { return strings.ContainsRune("-_.,+~=!%", letter) })
+		if strings.Contains(name, "@") || strings.Contains(name, "%40") || slices.ContainsFunc(pieces, isToken) {
+			name = hidden
+		}
+
+		// Behind a semicolon stands the session of a visitor, as in cart.php;jsessionid=1.
+		if parts[index] = name; found && behind != "" {
+			parts[index] += ";" + hidden
 		}
 	}
 
 	return strings.Join(parts, "/")
+}
+
+// isToken tells whether a word was made by a machine: long, with letters and digits through each other or with capitals
+// in its middle.
+func isToken(word string) bool {
+	const (
+		short, long  = 10, 20
+		many, enough = 3, 4
+	)
+
+	if len(word) < short {
+		return false
+	}
+
+	upper := count(word, 'A', 'Z')
+	lower := count(word, 'a', 'z')
+	digits := count(word, '0', '9')
+
+	if digits > 0 && upper > 0 && lower > 0 || turns(word) >= enough {
+		return true
+	}
+
+	return len(word) >= long && (digits > 0 && digits < len(word) || upper >= many && lower >= many)
+}
+
+func count(word string, from, to byte) int {
+	found := 0
+
+	for index := range len(word) {
+		if word[index] >= from && word[index] <= to {
+			found++
+		}
+	}
+
+	return found
+}
+
+// turns counts how often a word goes from letters to digits or back.
+func turns(word string) int {
+	found := 0
+
+	for index := range len(word) - 1 {
+		if count(word[index:index+1], '0', '9') != count(word[index+1:index+2], '0', '9') {
+			found++
+		}
+	}
+
+	return found
 }
 
 // Lost are the known addresses that the map does not have, the most asked for first.
@@ -476,10 +570,7 @@ func (f *Finder) Lost() []*Entry {
 }
 
 // Notes say what was read and what was left out.
-func (f *Finder) Notes() []string {
-	if f.ignored == 0 {
-		return f.notes
-	}
+func (f *Finder) Notes() []string { return f.notes }
 
-	return append(slices.Clone(f.notes), plain.Count(f.ignored, "known address was", "known addresses were")+" left out by --ignore")
-}
+// Ignored is how many known addresses a pattern left out.
+func (f *Finder) Ignored() int { return f.ignored }

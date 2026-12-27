@@ -44,7 +44,12 @@ type Known struct {
 // Report is a run with all its results.
 type Report struct {
 	Values  address.Values
-	Notes   []string
+	Version string
+	// Requests is how many requests were sent.
+	Requests int
+	Notes    []string
+	// Left says what was left out on request. It is named also with Quiet.
+	Left    []string
 	Results []look.Result
 	// Known are the findings about addresses that are not in the map.
 	Known []Known
@@ -96,9 +101,13 @@ func (r *Report) Text(to io.Writer) error {
 		r.allowed(&text)
 	}
 
+	for _, left := range r.Left {
+		text.WriteString("left out: " + plain.Text(left) + "\n")
+	}
+
 	if !r.Quiet {
 		for _, note := range r.Notes {
-			text.WriteString("note: " + note + "\n")
+			text.WriteString("note: " + plain.Text(note) + "\n")
 		}
 	}
 
@@ -106,7 +115,7 @@ func (r *Report) Text(to io.Writer) error {
 		text.WriteString(r.verdict() + "\n")
 	}
 
-	if _, err := io.WriteString(to, plain.Lines(text.String())); err != nil {
+	if _, err := io.WriteString(to, text.String()); err != nil {
 		return fmt.Errorf("write the report: %w", err)
 	}
 
@@ -155,7 +164,7 @@ func (r *Report) counts(text *strings.Builder) {
 		}
 
 		for _, result := range shown {
-			text.WriteString("  line " + fmt.Sprintf("%-6d", result.Row.Line) + r.explain(result) + "\n")
+			text.WriteString("  line " + fmt.Sprintf("%-6d", result.Row.Line) + plain.Text(r.explain(result)) + "\n")
 		}
 
 		if len(shown) < len(results) {
@@ -193,13 +202,12 @@ func (r *Report) known(text *strings.Builder, line func(string, int)) {
 				break
 			}
 
-			text.WriteString("  " + one.Address + " " + one.Text + "\n")
+			text.WriteString("  " + plain.Text(one.Address+" "+one.Text) + "\n")
 		}
 	}
 }
 
-// allowed names what --allow let through, also when nothing else is said.
-func (r *Report) allowed(text *strings.Builder) {
+func (r *Report) allowedKinds() map[look.Kind]int {
 	counts := make(map[look.Kind]int)
 
 	for index := range r.Results {
@@ -213,6 +221,13 @@ func (r *Report) allowed(text *strings.Builder) {
 			counts[r.Known[index].Kind]++
 		}
 	}
+
+	return counts
+}
+
+// allowed names what --allow let through, also when nothing else is said.
+func (r *Report) allowed(text *strings.Builder) {
+	counts := r.allowedKinds()
 
 	for _, kind := range look.Allowable() {
 		if counts[kind] > 0 {
@@ -251,10 +266,10 @@ func (r *Report) faults() (faulty, unsettled int) {
 	for index := range r.Results {
 		result := &r.Results[index]
 
-		switch {
-		case slices.ContainsFunc(result.Findings, func(finding look.Finding) bool { return finding.Kind.Certain() }):
+		switch outcome := resultOf(result); {
+		case outcome == Faulty:
 			faulty++
-		case result.Way == nil, len(result.Findings) > 0:
+		case result.Way == nil, outcome == Unsettled:
 			unsettled++
 		}
 	}

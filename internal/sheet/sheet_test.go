@@ -75,6 +75,11 @@ func TestReadsTables(t *testing.T) {
 		}},
 		{"a mark in front", "\xef\xbb\xbfold,new\n/a,/b\n", []string{second}},
 		{"UTF-16", "\xff\xfe/\x00a\x00\t\x00/\x00\xe9\x00\n\x00", []string{"1 https://old.example/a https://new.example/%C3%A9"}},
+		{"numbers with a sign", "id,old,new\n#1,/a,/b\n# not yet\n#2,,\n3,/c,/d\n", []string{second, "5 https://old.example/c https://new.example/d"}},
+		{"a sign above the numbers", "#,old,new\n#1,/a,/b\n", []string{second}},
+		{"two ways to write one address", "/%C3%A9,/b\n/%c3%a9,/b\n", []string{
+			"1 https://old.example/%C3%A9 https://new.example/b", "2 https://old.example/%c3%a9 https://new.example/b",
+		}},
 		{"fragment", "/a,/b#c\n", []string{"1 https://old.example/a https://new.example/b#c"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {

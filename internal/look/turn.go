@@ -52,7 +52,7 @@ type Turn struct {
 func Plan(rows []sheet.Row, extras []Extra) (turns []Turn, skipped map[Extra]int) {
 	written := map[string]bool{}
 	for index := range rows {
-		written[rows[index].Old.Key()] = true
+		written[rows[index].Old.Written()] = true
 	}
 
 	skipped = make(map[Extra]int)
@@ -66,7 +66,7 @@ func Plan(rows []sheet.Row, extras []Extra) (turns []Turn, skipped map[Extra]int
 			switch {
 			case !possible:
 				skipped[extra]++
-			case row.Old.Key() == rows[index].Old.Key(), !written[row.Old.Key()]:
+			case row.Old.Written() == rows[index].Old.Written(), !written[row.Old.Written()]:
 				turns = append(turns, Turn{extra, row})
 			}
 		}
@@ -84,7 +84,7 @@ func spell(from *sheet.Row, extra Extra) (sheet.Row, bool) {
 	case Scheme:
 		row.Old, possible = old.OtherScheme()
 	case WWW:
-		row.Old, possible = old.OtherHost(sibling(old.Host()))
+		row.Old, possible = old.OtherHost(address.Sibling(old.Host()))
 	case OtherSlash:
 		if row.Old, possible = old.Slash(); strings.Contains(old.Path()[strings.LastIndexByte(old.Path(), '/'):], ".") {
 			return row, false
@@ -143,11 +143,11 @@ func unsettled(varies []string, extras []Extra) []string {
 	for _, extra := range extras {
 		switch {
 		case extra == Crawler:
-			tried["user-agent"] = true
+			tried[byAgent] = true
 		case extra == Browser, extra == Returning:
-			tried["cookie"] = true
+			tried[byCookie] = true
 		case strings.HasPrefix(string(extra), string(Language)):
-			tried["accept-language"] = true
+			tried[byLanguage] = true
 		}
 	}
 
@@ -156,9 +156,9 @@ func unsettled(varies []string, extras []Extra) []string {
 
 func remedy(name string) string {
 	switch name {
-	case "accept-language":
+	case byLanguage:
 		return "--also language=de"
-	case "cookie":
+	case byCookie:
 		return "--also returning"
 	default:
 		return "--also crawler"

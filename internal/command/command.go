@@ -69,6 +69,7 @@ var (
 	errRange     = errors.New("is not a whole number in the range")
 	errSite      = errors.New("is not a site such as https://www.example.com")
 	errHost      = errors.New("is not the name of a host")
+	errTogether  = errors.New("--json, --csv and --quiet cannot be used together")
 	errAlso      = errors.New("is none of the ways to look")
 	errLanguage  = errors.New("is no language")
 	errAllow     = errors.New("is none of the kinds that can be let through")
@@ -112,6 +113,12 @@ type Input struct {
 	Timeout time.Duration
 	// MaxWait is the longest rest that a server may ask for.
 	MaxWait time.Duration
+	// Resume is a file that keeps the answers of an interrupted run.
+	Resume string
+	// JSON prints one object on each line.
+	JSON bool
+	// CSV prints a table.
+	CSV bool
 	// All prints every finding.
 	All bool
 	// ShowValues prints the values in queries.
@@ -159,7 +166,7 @@ func options() []option {
 			setSite(func(input *Input) **address.Address { return &input.New }),
 		},
 		{
-			"connect", "", "host=place", "look for a host at another place, as in www.example.com=127.0.0.1:8443, can be repeated",
+			"connect", "", "host=place", "look for a host at another place, as in www.example.com:443=127.0.0.1:8443, can be repeated",
 			check, setConnect,
 		},
 		{
@@ -195,6 +202,12 @@ func options() []option {
 			duration(func(input *Input) *time.Duration { return &input.MaxWait }),
 		},
 		{"agent", "", "text", "the name that servers see (default redirproof with its version and address)", check, setAgent},
+		{
+			"resume", "", file, "keep the answers in this file until all are seen, and go on from it after an interruption", check,
+			text(func(input *Input) *string { return &input.Resume }),
+		},
+		{"json", "", "", "print one JSON object on each line, and the summary last", check, on(func(input *Input) *bool { return &input.JSON })},
+		{"csv", "", "", "print a table with every address", check, on(func(input *Input) *bool { return &input.CSV })},
 		{"all", "a", "", "print every finding, not only ten of each kind", check, on(func(input *Input) *bool { return &input.All })},
 		{
 			"show-values", "", "", "print values in queries that are not in the map, and not ***", check,
@@ -430,6 +443,10 @@ func (i *Input) set(options []givenOption) error {
 		if err := one.option.set(i, one.value); err != nil {
 			return fmt.Errorf("--%s: %w", one.option.long, err)
 		}
+	}
+
+	if i.JSON && i.CSV || i.Quiet && (i.JSON || i.CSV) {
+		return errTogether
 	}
 
 	if i.New == nil {

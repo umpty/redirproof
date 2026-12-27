@@ -82,11 +82,11 @@ func Describe(name Name) string {
 	help.WriteString("\nOptions:\n")
 
 	for _, one := range belongs(name) {
-		fmt.Fprintf(&help, "  %-24s %s\n", one.spelled(), one.about)
+		fmt.Fprintf(&help, "  %-28s %s\n", one.spelled(), one.about)
 	}
 
-	fmt.Fprintf(&help, "  %-24s %s\n", "-h, --help", "print this help")
-	fmt.Fprintf(&help, "  %-24s %s\n", "    --version", "print the version")
+	fmt.Fprintf(&help, "  %-28s %s\n", "-h, --help", "print this help")
+	fmt.Fprintf(&help, "  %-28s %s\n", "    --version", "print the version")
 	help.WriteString("\n" + codes + "\n\nExample: " + example(name) + "\n")
 
 	return help.String()
@@ -103,7 +103,7 @@ func example(name Name) string {
 	case None, Check, Version:
 	}
 
-	return "redirproof check map.csv --connect www.example.com=127.0.0.1:8443"
+	return "redirproof check map.csv --connect www.example.com:443=127.0.0.1:8443"
 }
 
 func notes(name Name) string {
@@ -122,17 +122,19 @@ func notes(name Name) string {
 		"  slash       ends at the right address but for the slash at its end\n" +
 		"  chain       takes more redirects than allowed\n" +
 		"  temporary   has a 302, 303 or 307 on its way\n" +
+		"  robots      passes an address that robots.txt closes for Googlebot\n" +
 		"  lost        is known from a file of --known, and not in the map\n" +
 		"  refresh     ends at a page that sends its visitors on\n" +
 		"  canonical   ends at a page that calls another address the original\n" +
 		"  noindex     ends at a page that search engines are told to leave out\n" +
 		"These are doubts, and somebody has to look:\n" +
-		"  unanswered  was not seen, because of no answer, a login, a robot check or a closed site\n" +
-		"  soft-404    ends at a page that looks like an error page\n" +
+		"  unanswered  was not seen or not understood: no answer, a login, too long, or not to be read\n" +
+		"  blocked     ends at a page for robots or a site that is closed\n" +
+		"  soft-404    ends at a page that looks like an error page, or like the start page under another name\n" +
 		"  same-page   ends at a page with the same text as another new address\n" +
 		"  empty       ends at a page that shows nothing without JavaScript\n" +
 		"  depends     has a redirect that says that others may be sent elsewhere, and nobody looked\n" +
-		"  spelling    is known in another spelling than the map has, and --also did not look at that\n" +
+		"  spelling    is known in another spelling or with another query than the map has, and nobody looked\n" +
 		"  unread      is a line in a file of --known that cannot be read\n" +
 		"JavaScript is never run, so a page that sends its visitors on with it is not noticed.\n\n" +
 		"Every address is looked at as the map has it, by a visitor without cookies and without a language. With --also it is\n" +

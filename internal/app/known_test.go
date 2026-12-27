@@ -27,9 +27,9 @@ func TestFindsWhatTheMapForgets(t *testing.T) {
 	name := list(t, "/a\n/forgotten\n/forgotten\n/a/\n/logo.png\n")
 
 	got := (&visit{site: site, table: tableA, arguments: []string{"--known", name, "--ignore", "*.png"}}).run(t.Context(), t)
-	has(t, got, report.Faulty, "ok                1\nlost              1\n  http://old.example.com/forgotten is in "+name+" 2 times\n",
-		"spelling          1\n  http://old.example.com/a/ is in "+name+", and the map has it with another slash: --also slash looks at that\n",
-		"1 known address is not in the map, 1 line or spelling of known addresses not settled\n", "1 known address was left out by --ignore\n")
+	has(t, got, report.Faulty, "ok                1\nlost              1\n  http://old.example.test/forgotten is in "+name+" 2 times\n",
+		"spelling          1\n  http://old.example.test/a/ is in "+name+", and the map has it with another slash: --also slash looks at that\n",
+		"1 known address is not in the map, 1 line or spelling of known addresses not settled\n", "left out: 1 known address by --ignore\n")
 
 	for _, request := range site.Requests() {
 		if request.URL == "http://"+oldHost+"/forgotten" {
@@ -46,7 +46,7 @@ func TestSettlesOtherSpellings(t *testing.T) {
 	has(t, check(t, moved, tableA, slashed...), report.Unsettled, "spelling          1\n")
 	has(t, check(t, moved, tableA, append(slashed, "--allow", "spelling")...), report.Right, "  allowed spelling: 1\n", "apart from what --allow")
 	has(t, check(t, moved, tableA+"/a/,/new/a/\n", append(slashed, "--allow", "same-page", "--quiet")...), report.Right)
-	has(t, check(t, moved, tableA, append(slashed, "--also", "slash")...), report.Faulty, "[slash] goes to https://new.example.com/new/a/")
+	has(t, check(t, moved, tableA, append(slashed, "--also", "slash")...), report.Faulty, "[slash] goes to https://new.example.test/new/a/")
 }
 
 func TestIsNotSureWithALineThatCannotBeRead(t *testing.T) {

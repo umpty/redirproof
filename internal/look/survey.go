@@ -3,8 +3,10 @@ package look
 import (
 	"context"
 	"crypto/rand"
+	"net/http"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -18,10 +20,18 @@ import (
 // mostParts is in how many parts of one host an address that does not exist is tried.
 const mostParts = 50
 
+// nowhere is the start of the name of a page that does not exist. It has no common word, because the words of an address are
+// left out when pages are compared.
+const nowhere = "redirproof-"
+
 // Survey finds out how the new hosts answer for a page that does not exist. Only then a page can be trusted to be one.
 type Survey struct {
-	missing map[string][]*page.Page
+	missing map[string][]stand
+	starts  map[string]*Way
+	barred  map[string]bool
 	failed  map[string]string
+	robots  map[string]*page.Robots
+	silent  map[string]string
 	first   map[string]address.Address
 	left    map[string]int
 	follow  *Follower
@@ -30,11 +40,18 @@ type Survey struct {
 	lock    sync.Mutex
 }
 
+// stand is a page that a server shows in place of one that does not exist.
+type stand struct {
+	page *page.Page
+	// path is the path that it stands for when only the query was wrong. Such a page says nothing about other paths.
+	path string
+}
+
 // NewSurvey plans one address that does not exist beside the new addresses in each part of each host.
 func NewSurvey(follower *Follower, rows []sheet.Row) *Survey {
 	survey := &Survey{
-		follow: follower, missing: map[string][]*page.Page{}, failed: map[string]string{}, first: map[string]address.Address{},
-		left: map[string]int{},
+		follow: follower, missing: map[string][]stand{}, starts: map[string]*Way{}, barred: map[string]bool{}, failed: map[string]string{},
+		robots: map[string]*page.Robots{}, silent: map[string]string{}, first: map[string]address.Address{}, left: map[string]int{},
 	}
 	seen := map[string]bool{}
 	count := map[string]int{}
@@ -84,7 +101,7 @@ func partOf(at *address.Address) string {
 
 // beside makes an address like the given one that certainly does not exist.
 func beside(at *address.Address) address.Address {
-	name := "redirproof-no-such-page-" + strings.ToLower(rand.Text()[:12])
+	name := nowhere + strings.ToLower(rand.Text()[:12])
 
 	if query, asks := at.Query(); asks {
 		last := strings.LastIndexAny(query, "=&") + 1
@@ -103,7 +120,29 @@ func beside(at *address.Address) address.Address {
 }
 
 // Ask tries the addresses that do not exist.
-func (s *Survey) Ask(ctx context.Context, parallel int) { s.spread(ctx, s.probes, parallel) }
+func (s *Survey) Ask(ctx context.Context, parallel int) {
+	starts := make([]address.Address, 0, len(s.hosts))
+	for _, origin := range s.hosts {
+		first := s.first[origin]
+		start := first.With("/")
+		starts = append(starts, start.ReplaceQuery(""))
+	}
+
+	spread(ctx, starts, parallel, s.start)
+	spread(ctx, s.probes, parallel, s.try)
+}
+
+// start looks at the start page, because some servers show that in place of a page that is gone.
+func (s *Survey) start(ctx context.Context, at *address.Address) {
+	way, err := s.follow.Follow(ctx, at, &ask.Visitor{})
+
+	s.lock.Lock()
+	defer s.lock.Unlock()
+
+	if err == nil && way.End == Arrived && way.Last.Page != nil {
+		s.starts[at.Origin()] = way
+	}
+}
 
 // AskAgain tries one more on each host, because a server can start to block while the run goes on.
 func (s *Survey) AskAgain(ctx context.Context, parallel int) {
@@ -113,10 +152,10 @@ func (s *Survey) AskAgain(ctx context.Context, parallel int) {
 		again = append(again, beside(&first))
 	}
 
-	s.spread(ctx, again, parallel)
+	spread(ctx, again, parallel, s.try)
 }
 
-func (s *Survey) spread(ctx context.Context, probes []address.Address, parallel int) {
+func spread(ctx context.Context, probes []address.Address, parallel int, each func(context.Context, *address.Address)) {
 	turns := make(chan address.Address)
 
 	var workers sync.WaitGroup
@@ -124,7 +163,7 @@ func (s *Survey) spread(ctx context.Context, probes []address.Address, parallel 
 	for range parallel {
 		workers.Go(func() {
 			for probe := range turns {
-				s.try(ctx, &probe)
+				each(ctx, &probe)
 			}
 		})
 	}
@@ -151,8 +190,17 @@ func (s *Survey) try(ctx context.Context, probe *address.Address) {
 		s.failed[probe.Origin()] = "the run was stopped"
 	case fact.Failure != nil:
 		s.failed[probe.Origin()] = fact.Failure.Text
+	case fact.Status == http.StatusForbidden:
+		s.barred[probe.Origin()] = true
+	case hides(fact.Status), fact.Status >= http.StatusInternalServerError:
+		s.failed[probe.Origin()] = "it answers " + strconv.Itoa(fact.Status)
 	case fact.Page != nil:
-		s.missing[probe.Origin()] = append(s.missing[probe.Origin()], fact.Page)
+		one := stand{page: fact.Page}
+		if _, asks := probe.Query(); asks {
+			one.path = probe.Path()
+		}
+
+		s.missing[probe.Origin()] = append(s.missing[probe.Origin()], one)
 	}
 }
 
@@ -161,6 +209,10 @@ func (s *Survey) Notes() []string {
 	var said []string
 
 	for _, origin := range s.hosts {
+		if s.barred[origin] {
+			said = append(said, origin+" answers 403 for an address that does not exist, so error pages with status 200 were known by their title only")
+		}
+
 		if left := s.left[origin]; left > 0 {
 			said = append(said, "tried how "+origin+" answers for a page that does not exist in "+plain.Number(mostParts)+" of its "+
 				plain.Number(mostParts+left)+" parts")
@@ -170,13 +222,15 @@ func (s *Survey) Notes() []string {
 	return said
 }
 
-// Compare looks for pages that are the same as an error page, or as each other.
+// Compare looks for pages that are the same as an error page, or as each other, and for addresses that robots.txt closes.
 func (s *Survey) Compare(results []Result, values address.Values) {
 	seen := []*Result{}
 	same := map[page.Sum]map[string]*address.Address{}
 
 	for index := range results {
 		result := &results[index]
+		s.closed(result, values)
+
 		if result.Way == nil || result.Way.End != Arrived || result.Way.Last.Page == nil || !result.Arrives() {
 			continue
 		}
@@ -202,11 +256,15 @@ func (s *Survey) doubt(result *Result, same map[string]*address.Address, values 
 	shown := values.Show(place)
 
 	if reason, failed := s.failed[place.Origin()]; failed {
-		result.add(Unanswered, shown, "cannot be told from an error page: an address that does not exist gave no answer: "+reason)
+		result.add(Unanswered, shown, "cannot be told from an error page: it could not be seen how the site answers for an address that does not exist: "+reason)
 	}
 
 	if s.isMissing(place, result.Way.Last.Page) {
 		result.add(SoftError, shown, "shows the same page as an address that does not exist")
+	}
+
+	if s.isStart(place, result.Way.Last.Page) {
+		result.add(SoftError, shown, "shows the start page")
 	}
 
 	if len(same) > 1 {
@@ -230,12 +288,42 @@ func another(all map[string]*address.Address, own string) *address.Address {
 
 func (s *Survey) isMissing(at *address.Address, one *page.Page) bool {
 	// The start page exists, and many servers show it for everything that does not.
-	if _, asks := at.Query(); at.Path() == "/" && !asks || !one.HTML {
+	_, asks := at.Query()
+	if at.Path() == "/" && !asks {
 		return false
 	}
 
-	return slices.ContainsFunc(s.missing[at.Origin()], func(missing *page.Page) bool {
-		return missing.HTML && (missing.Shape == one.Shape ||
-			missing.Title+missing.Headline != "" && missing.Title == one.Title && missing.Headline == one.Headline)
+	return slices.ContainsFunc(s.missing[at.Origin()], func(missing stand) bool {
+		if missing.path != "" {
+			return asks && missing.path == at.Path() && missing.page.Shape == one.Shape
+		}
+
+		return one.HTML == missing.page.HTML && (missing.page.Shape == one.Shape || sameHead(missing.page, one))
 	})
+}
+
+// sameHead knows an error page by its title and its headline, also when the rest is new each time.
+func sameHead(missing, one *page.Page) bool {
+	return one.Title+one.Headline != "" && missing.Title == one.Title && missing.Headline == one.Headline
+}
+
+// isStart tells whether a page is the start page under another name. A start page for a language is one of its own.
+func (s *Survey) isStart(at *address.Address, one *page.Page) bool {
+	start, known := s.starts[at.Origin()]
+	if !known || !one.HTML || one.Empty || start.Place.Key() == at.Key() {
+		return false
+	}
+
+	name := strings.ToLower(strings.Trim(at.Path(), "/"))
+	if _, asks := at.Query(); !asks && (name == "" || name == "home" || strings.HasPrefix(name, "index.") || isLanguage(name)) {
+		return false
+	}
+
+	return one.Text == start.Last.Page.Text
+}
+
+func isLanguage(name string) bool {
+	const short, long = 2, 5
+
+	return len(name) == short || len(name) == long && (name[short] == '-' || name[short] == '_')
 }

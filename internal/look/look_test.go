@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -30,9 +31,12 @@ const (
 	chain      = string(look.Chain)
 	unmoved    = string(look.Unmoved)
 	temporary  = string(look.Temporary)
+	blocked    = string(look.Blocked)
 	softError  = string(look.SoftError)
 	unanswered = string(look.Unanswered)
 )
+
+func kind(name string) http.Header { return http.Header{"Content-Type": {name}} }
 
 // server answers with the status and the Location that stand in the map. What is not there is a page.
 type server map[string]string
@@ -40,13 +44,12 @@ type server map[string]string
 func (s server) Get(_ context.Context, to *address.Address, _ *ask.Visitor) (*ask.Answer, error) {
 	said, known := s[to.Written()]
 	if !known {
-		said, known = s["*"]
-		said = strings.NewReplacer("{path}", to.Path(), "{random}", rand.Text()).Replace(said)
+		said, known = s.other(to)
 	}
 
 	if !known {
 		return &ask.Answer{
-			Status: http.StatusOK, Header: http.Header{"Content-Type": {"text/html"}}, Page: true, Body: []byte("<h1>Page</h1>" + to.Written()),
+			Status: http.StatusOK, Header: kind("text/html"), Page: true, Body: []byte("<h1>Page</h1>" + to.Written()),
 		}, nil
 	}
 
@@ -56,8 +59,12 @@ func (s server) Get(_ context.Context, to *address.Address, _ *ask.Visitor) (*as
 	}
 
 	answer := &ask.Answer{Header: http.Header{}}
+	if status == "file" {
+		return &ask.Answer{Status: http.StatusOK, Header: kind("application/json"), Body: []byte(target)}, nil
+	}
+
 	if status == "page" {
-		return &ask.Answer{Status: http.StatusOK, Header: http.Header{"Content-Type": {"text/html"}}, Page: true, Body: []byte(target)}, nil
+		return &ask.Answer{Status: http.StatusOK, Header: kind("text/html"), Page: true, Body: []byte(target)}, nil
 	}
 
 	for _, digit := range status {
@@ -69,6 +76,21 @@ func (s server) Get(_ context.Context, to *address.Address, _ *ask.Visitor) (*as
 	}
 
 	return answer, nil
+}
+
+// other is the answer for what the map of the server does not have.
+func (s server) other(to *address.Address) (said string, known bool) {
+	said, known = s["*"]
+	if _, asks := to.Query(); asks && s["query"] != "" {
+		said = s["query"]
+	}
+
+	plain, err := url.PathUnescape(to.Path())
+	if err != nil {
+		plain = err.Error()
+	}
+
+	return strings.NewReplacer("{path}", to.Path(), "{random}", rand.Text(), "{plain}", plain).Replace(said), known
 }
 
 func parse(t *testing.T, text string) address.Address {
@@ -87,6 +109,16 @@ func as(rows []sheet.Row) []look.Turn {
 	turns, _ := look.Plan(rows, nil)
 
 	return turns
+}
+
+// known are all addresses of the rows.
+func known(rows []sheet.Row) []address.Address {
+	all := make([]address.Address, 0, 2*len(rows))
+	for index := range rows {
+		all = append(all, rows[index].Old, rows[index].Want.New)
+	}
+
+	return all
 }
 
 func judge(t *testing.T, asker look.Asker, from, target string, redirects int) (kinds, texts string) {
@@ -160,14 +192,17 @@ func TestReadsThePageAtTheEnd(t *testing.T) {
 
 	for _, test := range []trial{
 		{name: "refresh in place of a redirect", site: server{oldSite + "/a": "page <meta http-equiv=refresh content='0;url=" + goal + "'>"}, kinds: unmoved, text: "which is no redirect"},
-		{name: "old is a robot check", site: server{oldSite + "/a": "page <title>Just a moment...</title>"}, kinds: unanswered, text: "Just a moment"},
+		{name: "old is a robot check", site: server{oldSite + "/a": "page <title>Just a moment...</title>"}, kinds: blocked, text: "Just a moment"},
 		{name: "refresh to elsewhere", site: server{oldSite + "/a": "301 " + goal, goal: "page <meta http-equiv=refresh content='0;url=/c?t=s3cret'>x"}, kinds: "refresh", text: "/c?t=***"},
 		{name: "canonical", site: server{oldSite + "/a": "301 " + goal, goal: "page <link rel=canonical href=/c>x"}, kinds: "canonical", text: "calls https://new.example/c the original"},
 		{name: "noindex", site: server{oldSite + "/a": "301 " + goal, goal: "page <meta name=robots content=noindex>x"}, kinds: "noindex"},
 		{name: "error page", site: server{oldSite + "/a": "301 " + goal, goal: "page <title>Page not found</title>x"}, kinds: softError, text: `calls itself "Page not found"`},
-		{name: "robot check", site: server{oldSite + "/a": "301 " + goal, goal: "page <title>Attention Required!</title>x"}, kinds: unanswered},
+		{name: "robot check", site: server{oldSite + "/a": "301 " + goal, goal: "page <title>Attention Required!</title>x"}, kinds: blocked},
 		{name: "nothing to see", site: server{oldSite + "/a": "301 " + goal, goal: "page <div id=root></div>"}, kinds: "empty"},
-		{name: "page in place of a file", site: server{oldSite + "/a": "301 " + goal + ".pdf"}, goal: goal + ".pdf", kinds: softError, text: "not the file"},
+		{name: "page in place of a file", site: server{oldSite + "/a.pdf": "301 " + goal + ".pdf"}, old: oldSite + "/a.pdf", goal: goal + ".pdf", kinds: softError, text: "not the file"},
+		{name: "page with the name of a file", site: server{oldSite + "/a": "301 " + goal + ".png"}, goal: goal + ".png"},
+		{name: "unclear canonical", site: server{oldSite + "/a": "301 " + goal, goal: "page <link rel=canonical href=https:///c>x"}, kinds: unanswered, text: "an original address that cannot be read"},
+		{name: "unclear refresh", site: server{oldSite + "/a": "301 " + goal, goal: "page <meta http-equiv=refresh content='0;url=https:///c'>x"}, kinds: unanswered, text: "a refresh to an address"},
 		{name: "too deep", site: server{oldSite + "/a": "301 " + goal, goal: "page " + strings.Repeat("<div>", 600) + "x"}, kinds: "unanswered empty", text: "too deep"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

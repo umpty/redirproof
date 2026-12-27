@@ -59,7 +59,7 @@ func TestLooksInOtherWays(t *testing.T) {
 
 			has(t, check(t, site, tableA), report.Right, "--also looks in other ways\n")
 			has(t, check(t, site, tableA, "--also", test.way), report.Faulty, "ok                1\nwrong             1\n",
-				" ["+test.way+"] goes to https://new.example.com/, expected https://new.example.com/new/a\n", "1 of 2 looks at 1 address is not right\n")
+				" ["+test.way+"] goes to https://new.example.test/, expected https://new.example.test/new/a\n", "1 of 2 looks at 1 address is not right\n")
 		})
 	}
 }
@@ -189,7 +189,7 @@ func TestRefusesALoginFileThatCannotBeUsed(t *testing.T) {
 		{"https://me:hunter2@" + newHost + " a:b", firstLine, 0o600},
 		{"https://" + newHost + "/a me:hunter2", firstLine, 0o600},
 		{"https://" + newHost + " a:b\nhttps://" + newHost + " me:hunter2", "line 2: a second login", 0o600},
-		{"https://elsewhere.example.com me:hunter2", "elsewhere.example.com is not in the map", 0o600},
+		{"https://elsewhere.example.test me:hunter2", "elsewhere.example.test is not in the map", 0o600},
 		{"# none", "write one login on each line", 0o600},
 	} {
 		if test.mode != 0o600 && runtime.GOOS == "windows" {

@@ -72,6 +72,23 @@ func TestKnowsAnErrorPageThatSaysNothing(t *testing.T) {
 	}
 }
 
+func TestKnowsAnErrorPageThatNamesTheAddress(t *testing.T) {
+	t.Parallel()
+
+	kinds, _, _ := survey(t, wild("page <title>Shop {path}</title><h1>Hm, {path}</h1>Look around."), products+"1")
+	expectKinds(t, kinds, softError)
+}
+
+func TestKnowsAnErrorThatIsNoPage(t *testing.T) {
+	t.Parallel()
+
+	site := wild(`file {"error":"unknown"}`)
+	site[products+"2"] = `file {"name":"Red shoe"}`
+
+	kinds, _, _ := survey(t, site, products+"1", products+"2")
+	expectKinds(t, kinds, softError, "")
+}
+
 func TestKnowsAnErrorPageWithOtherTextEachTime(t *testing.T) {
 	t.Parallel()
 
@@ -121,11 +138,86 @@ func TestSeesOnePageUnderManyAddresses(t *testing.T) {
 func TestDoubtsAPageWhenTheErrorPageCannotBeSeen(t *testing.T) {
 	t.Parallel()
 
-	site := wild("fail limited")
-	site[products+"1"] = "page <h1>Red shoe</h1>"
+	for _, answer := range []string{"fail limited", "401", "500", "503"} {
+		site := wild(answer)
+		site[products+"1"] = "page <h1>Red shoe</h1>"
 
-	kinds, _, _ := survey(t, site, products+"1")
-	expectKinds(t, kinds, unanswered)
+		kinds, _, _ := survey(t, site, products+"1")
+		expectKinds(t, kinds, unanswered)
+	}
+}
+
+func TestSaysWhenAHostBarsWhatDoesNotExist(t *testing.T) {
+	t.Parallel()
+
+	rows := []sheet.Row{{Old: parse(t, oldSite+"/a"), Want: sheet.Want{New: parse(t, products+"1")}}}
+	follower := look.NewFollower(known(rows), nil)
+	follower.Use(wild("403"))
+
+	survey := look.NewSurvey(follower, rows)
+	survey.Ask(t.Context(), 1)
+
+	if notes := survey.Notes(); len(notes) != 1 || !strings.Contains(notes[0], "answers 403 for an address that does not exist") {
+		t.Errorf("notes = %q", notes)
+	}
+}
+
+func TestKnowsTheStartPageUnderAnotherName(t *testing.T) {
+	t.Parallel()
+
+	const start = "page <title>Shop</title><h1>Welcome</h1>"
+
+	site := wild("404")
+	site[newSite+"/"] = start
+	site[products+"1"] = start
+	site[newSite+"/nl"] = start
+
+	kinds, _, results := survey(t, site, products+"1")
+	expectKinds(t, kinds, softError)
+
+	if text := results[0].Findings[0].Text; text != "shows the start page" {
+		t.Errorf("text = %q", text)
+	}
+
+	kinds, _, _ = survey(t, site, newSite+"/nl")
+	expectKinds(t, kinds, "")
+
+	site[newSite+"/"] = "302 " + newSite + "/start"
+	site[newSite+"/start"] = start
+
+	kinds, _, _ = survey(t, site, newSite+"/start")
+	expectKinds(t, kinds, "")
+}
+
+func TestLetsAListBeWithoutItsQuery(t *testing.T) {
+	t.Parallel()
+
+	const shoes = "page <title>Shoes</title><h1>Shoes</h1>"
+
+	site := wild("404")
+	site[newSite+"/shoes"] = shoes + "Red, blue"
+	site[newSite+"/shoes?page=2"] = shoes + "Green"
+	site["query"] = shoes + "Red, blue"
+
+	kinds, _, _ := survey(t, site, newSite+"/shoes", newSite+"/shoes?page=2")
+	expectKinds(t, kinds, "", "")
+
+	site["query"] = shoes + "Nothing here"
+	site[newSite+"/shoes?page=9"] = shoes + "Nothing here"
+
+	kinds, _, _ = survey(t, site, newSite+"/shoes?page=9")
+	expectKinds(t, kinds, softError)
+}
+
+func TestKnowsAnErrorThatRepeatsTheAddress(t *testing.T) {
+	t.Parallel()
+
+	page := wild("page <title>{plain} | Shop</title><h1>Shop</h1>We have nothing for {plain}")
+	kinds, _, _ := survey(t, page, products+"gr%C3%B6%C3%9Fe")
+	expectKinds(t, kinds, softError)
+
+	kinds, _, _ = survey(t, wild(`file {"message":"No such product: {path}"}`), products+"x")
+	expectKinds(t, kinds, softError)
 }
 
 func TestTriesEachPartOfASiteOnce(t *testing.T) {
@@ -143,12 +235,12 @@ func TestTriesEachPartOfASiteOnce(t *testing.T) {
 	kinds, asked, _ := survey(t, site, goals...)
 	expectKinds(t, kinds, "", "", "", "", "", "")
 
-	if want := 2*len(goals) + 3 + 1; asked != want {
-		t.Errorf("%d requests, want %d: each address, one more in 3 parts and one at the end", asked, want)
+	if want := 2*len(goals) + 3 + 1 + 1; asked != want {
+		t.Errorf("%d requests, want %d: each address, one more in 3 parts, one at the end and the start page", asked, want)
 	}
 
 	for asked := range site {
-		if strings.Contains(asked, "no-such-page") {
+		if strings.Contains(asked, "/redirproof-") {
 			t.Errorf("an address that does not exist is one of the map: %s", asked)
 		}
 	}

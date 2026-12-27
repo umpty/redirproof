@@ -8,6 +8,7 @@ import (
 
 	"github.com/umpty/redirproof/internal/address"
 	"github.com/umpty/redirproof/internal/ask"
+	"github.com/umpty/redirproof/internal/page"
 	"github.com/umpty/redirproof/internal/plain"
 	"github.com/umpty/redirproof/internal/sheet"
 )
@@ -44,6 +45,10 @@ const (
 	Empty Kind = "empty"
 	// Depends is a redirect that says that others may be sent elsewhere.
 	Depends Kind = "depends"
+	// RobotsKind is an address on the way that robots.txt closes for search engines.
+	RobotsKind Kind = "robots"
+	// Blocked is a page for robots, or a site that is closed.
+	Blocked Kind = "blocked"
 	// Lost is a known address that the map does not have.
 	Lost Kind = "lost"
 	// Spelling is a known address that the map has in another spelling, and that nobody looked at.
@@ -56,17 +61,17 @@ const (
 
 // Kinds are all kinds, the most serious first.
 func Kinds() []Kind {
-	return []Kind{LoopKind, Dead, Wrong, Unmoved, Slash, Chain, Temporary, Refresh, Canonical, NoIndex, Lost, Unanswered, SoftError, SamePage, Empty, Depends, Spelling, Unread}
+	return []Kind{LoopKind, Dead, Wrong, Unmoved, Slash, Chain, Temporary, Refresh, Canonical, NoIndex, RobotsKind, Lost, Unanswered, Blocked, SoftError, SamePage, Empty, Depends, Spelling, Unread}
 }
 
 // Certain tells whether a finding of this kind is a fault. The other kinds only say that nobody can be sure.
 func (k Kind) Certain() bool {
-	return !slices.Contains([]Kind{Unanswered, SoftError, SamePage, Empty, Depends, Spelling, Unread}, k)
+	return !slices.Contains([]Kind{Unanswered, Blocked, SoftError, SamePage, Empty, Depends, Spelling, Unread}, k)
 }
 
 // Allowable are the kinds that the user can decide to let through.
 func Allowable() []Kind {
-	return []Kind{Slash, Temporary, Refresh, Canonical, NoIndex, SoftError, SamePage, Empty, Depends, Spelling, Unread}
+	return []Kind{Slash, Temporary, Refresh, Canonical, NoIndex, RobotsKind, Blocked, SoftError, SamePage, Empty, Depends, Spelling, Unread}
 }
 
 // Finding is one thing that is not right.
@@ -188,7 +193,7 @@ func (j *judge) failed() {
 		j.here(Dead, "cannot be opened: "+failure.Text)
 	case ask.Private:
 		j.here(Unanswered, failure.Text+": name it with --connect to look there")
-	case ask.NoRule, ask.Silent, ask.Limited, ask.GaveUp:
+	case ask.NoRule, ask.Silent, ask.Limited, ask.GaveUp, ask.Packed:
 		j.here(Unanswered, "gives no answer: "+failure.Text)
 	}
 
@@ -253,47 +258,67 @@ func (j *judge) compare(status int) {
 }
 
 func (j *judge) unmoved() {
-	switch page := j.way.Last.Page; {
-	case page.Block != "":
-		j.add(Unanswered, "shows a page for robots or a closed site, "+quote(page.Block))
-	case page.Refresh != nil:
-		j.add(Unmoved, "answers with a page that sends visitors on to "+j.values.Show(page.Refresh)+", which is no redirect")
+	switch end := j.way.Last.Page; {
+	case end.Block != "":
+		j.add(Blocked, "shows a page for robots or a closed site, "+quote(end.Block))
+	case end.Refresh != nil:
+		j.add(Unmoved, "answers with a page that sends visitors on to "+j.values.Show(end.Refresh)+", which is no redirect")
 	default:
 		j.add(Unmoved, "answers itself, expected a redirect to "+j.wanted())
 	}
 }
 
 func (j *judge) reads() {
-	page := j.way.Last.Page
+	end := j.way.Last.Page
 
-	if page.Refresh != nil {
-		j.here(Refresh, "sends its visitors on to "+j.values.Show(page.Refresh))
+	if end.Refresh != nil {
+		j.here(Refresh, "sends its visitors on to "+j.values.Show(end.Refresh))
 	}
 
-	for index := range page.Canonical {
-		if same(&page.Canonical[index], &j.want.New) {
+	for index := range end.Canonical {
+		if same(&end.Canonical[index], &j.want.New) {
 			continue
 		}
 
-		j.here(Canonical, "calls "+j.values.Show(&page.Canonical[index])+" the original")
+		j.here(Canonical, "calls "+j.values.Show(&end.Canonical[index])+" the original")
 	}
 
-	if page.NoIndex != "" {
-		j.here(NoIndex, "is kept out of search engines by "+page.NoIndex)
+	if end.NoIndex != "" {
+		j.here(NoIndex, "is kept out of search engines by "+end.NoIndex)
 	}
 
+	if end.Unclear != "" {
+		j.here(Unanswered, "has "+end.Unclear)
+	}
+
+	j.looksLike(end)
+}
+
+// from is the old address.
+func (j *judge) from() *address.Address {
+	if len(j.way.Hops) > 0 {
+		return &j.way.Hops[0].From
+	}
+
+	return &j.way.Place
+}
+
+// looksLike finds what is no page, although the server says so.
+func (j *judge) looksLike(end *page.Page) {
 	switch {
-	case page.Block != "":
-		j.here(Unanswered, "shows a page for robots or a closed site, "+quote(page.Block))
-	case page.Error != "":
-		j.here(SoftError, "answers 200 and calls itself "+quote(page.Error))
-	case page.Unlike:
+	case end.Block != "":
+		j.here(Blocked, "shows a page for robots or a closed site, "+quote(end.Block))
+	case end.Error != "":
+		j.here(SoftError, "answers 200 and calls itself "+quote(end.Error))
+	case end.Unlike && page.PromisesFile(j.from().Path()):
 		j.here(SoftError, "is a web page and not the file that its name promises")
-	case page.Empty:
+	case end.Empty && !end.HTML:
+		j.here(Empty, "is an empty file")
+	case end.Empty:
 		j.here(Empty, "shows nothing without JavaScript")
 	}
 
-	if page.Cut {
+	if end.Cut && end.HTML {
 		j.here(Unanswered, "is too long or too deep to be read whole")
 	}
 }

@@ -42,7 +42,7 @@ var (
 )
 
 // Address is the address of a page. Two of them name the same page when their Key is equal.
-type Address struct {
+type Address struct { //nolint:recvcheck // only what writes it as text takes a value
 	scheme   string
 	host     string
 	port     string
@@ -507,6 +507,15 @@ func (a *Address) OtherHost(host string) (Address, bool) {
 	return other, err != nil && strings.Contains(a.host, ".")
 }
 
+// Sibling is the same host with www in front, or without it.
+func Sibling(host string) string {
+	if bare, found := strings.CutPrefix(host, "www."); found {
+		return bare
+	}
+
+	return "www." + host
+}
+
 // Slash is the same address with a slash at the end when it has none, and without it when it has one.
 func (a *Address) Slash() (Address, bool) {
 	other := *a
@@ -517,6 +526,27 @@ func (a *Address) Slash() (Address, bool) {
 	}
 
 	return other, other.path != ""
+}
+
+// MarshalText writes the address with its fragment.
+func (a Address) MarshalText() ([]byte, error) { //nolint:gocritic // with a pointer an address in a list is not written
+	if a.fragment == "" {
+		return []byte(a.Written()), nil
+	}
+
+	return []byte(a.Written() + "#" + a.fragment), nil
+}
+
+// UnmarshalText reads what MarshalText wrote.
+func (a *Address) UnmarshalText(text []byte) error {
+	parsed, err := Parse(string(text))
+	if err != nil {
+		return err
+	}
+
+	*a = parsed
+
+	return nil
 }
 
 // Values are the values of queries that may be shown, because the user wrote them down.
@@ -534,12 +564,17 @@ func (v Values) Add(from *Address) {
 	}
 
 	v["#"+decode(from.fragment)] = true
+
+	for part := range strings.SplitSeq(from.path, "/") {
+		_, behind, _ := strings.Cut(part, ";")
+		v[";"+decode(behind)] = true
+	}
 }
 
 // Show writes the whole address. A value that is not known becomes ***, because a server can put a secret there.
 // When there are no known values at all, not even an empty set, everything is shown.
 func (v Values) Show(address *Address) string {
-	shown := address.Origin() + address.path
+	shown := address.Origin() + v.path(address.path)
 
 	if address.hasQuery {
 		parts := strings.Split(address.query, "&")
@@ -559,6 +594,22 @@ func (v Values) Show(address *Address) string {
 	}
 
 	return shown + "#" + secret
+}
+
+// path hides the session that some servers write behind a semicolon.
+func (v Values) path(path string) string {
+	if v == nil || !strings.Contains(path, ";") {
+		return path
+	}
+
+	parts := strings.Split(path, "/")
+	for index, part := range parts {
+		if name, behind, found := strings.Cut(part, ";"); found && !v[";"+decode(behind)] {
+			parts[index] = name + ";" + secret
+		}
+	}
+
+	return strings.Join(parts, "/")
 }
 
 func (v Values) part(part string) string {

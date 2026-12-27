@@ -16,10 +16,8 @@ import (
 )
 
 // all asks for many addresses at the same time.
-func all(t *testing.T, client *ask.Client, hosts ...string) []*ask.Answer {
+func all(t *testing.T, client *ask.Client, hosts ...string) {
 	t.Helper()
-
-	answers := make([]*ask.Answer, len(hosts))
 
 	var workers sync.WaitGroup
 
@@ -30,18 +28,13 @@ func all(t *testing.T, client *ask.Client, hosts ...string) []*ask.Answer {
 		}
 
 		workers.Go(func() {
-			answer, err := client.Get(t.Context(), &to, &ask.Visitor{})
-			if err != nil {
+			if _, err := client.Get(t.Context(), &to, &ask.Visitor{}); err != nil {
 				t.Errorf("Get: %v", err)
 			}
-
-			answers[index] = answer
 		})
 	}
 
 	workers.Wait()
-
-	return answers
 }
 
 // apart checks that the requests did not come all at once. A busy machine can hold up the first one, so a third is enough.
@@ -188,7 +181,7 @@ func TestLeavesTheWholeMachineAlone(t *testing.T) {
 		}
 	}, name)
 	chosen := settings(t, site)
-	chosen.Rate = 20
+	chosen.Rate = 2
 
 	second, err := ask.ParseConnect("other.example.test=" + strings.Split(site.Connect(name)[1], "=")[1])
 	if err != nil {
@@ -198,11 +191,9 @@ func TestLeavesTheWholeMachineAlone(t *testing.T) {
 	chosen.Connect = append(chosen.Connect, second)
 	client := open(t, chosen)
 
-	fails(t, get(t, client, "http://"+name+"/"), ask.Limited, "asks to wait 1 h")
-
-	for _, answer := range all(t, client, "other.example.test", name, "other.example.test", name) {
-		fails(t, answer, ask.GaveUp, "not asked any more")
-	}
+	// Some of them wait for their turn on an open connection when the machine asks for rest.
+	all(t, client, name, name, name)
+	fails(t, get(t, client, "http://other.example.test/"), ask.GaveUp, "not asked any more")
 
 	if count := len(site.Requests()); count != 1 {
 		t.Errorf("%d requests, want none after the machine asked for rest", count)

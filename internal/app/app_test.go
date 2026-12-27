@@ -34,7 +34,7 @@ func moved(writer http.ResponseWriter, request *http.Request) {
 	}
 
 	path := request.URL.Path
-	if strings.Contains(path, "no-such-page") {
+	if strings.Contains(path, "/redirproof-") {
 		writer.WriteHeader(http.StatusNotFound)
 
 		return
@@ -118,8 +118,8 @@ func TestSaysThatAllIsRight(t *testing.T) {
 		}
 	}
 
-	if count := len(site.Requests()); count != 9 {
-		t.Errorf("%d requests, want 4, one for a page that does not exist before and after, and 3 for two files with rules for robots", count)
+	if count := len(site.Requests()); count != 10 {
+		t.Errorf("%d requests, want 4, one for a page that does not exist before and after, the start page, and 3 for two files with rules for robots", count)
 	}
 }
 
@@ -214,7 +214,7 @@ func TestSaysWhatItIgnored(t *testing.T) {
 
 	has(t, check(t, moved, "#x\nold,new,owner\n/a,/new/a,\xe9\n/a,/new/a,x\n"), report.Right,
 		"note: the map is no UTF-8 and was read as Windows-1252\n", "note: 1 line says the same as an earlier one\n",
-		"note: 1 line starts with # and was left out\n", "note: columns that were not used: owner\n",
+		"left out: 1 line of the map that starts with #\n", "note: columns that were not used: owner\n",
 		"the one address leads straight to its new one\n")
 }
 

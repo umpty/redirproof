@@ -48,7 +48,9 @@ type Report struct {
 	// Requests is how many requests were sent.
 	Requests int
 	Notes    []string
-	Results  []look.Result
+	// Left says what was left out on request. It is named also with Quiet.
+	Left    []string
+	Results []look.Result
 	// Known are the findings about addresses that are not in the map.
 	Known []Known
 	// Addresses is how many old addresses were looked at, each in one way or more.
@@ -97,6 +99,10 @@ func (r *Report) Text(to io.Writer) error {
 		r.counts(&text)
 	} else {
 		r.allowed(&text)
+	}
+
+	for _, left := range r.Left {
+		text.WriteString("left out: " + plain.Text(left) + "\n")
 	}
 
 	if !r.Quiet {

@@ -143,7 +143,7 @@ func TestGoesOnAfterAnInterruption(t *testing.T) {
 	has(t, one.run(ctx, t), report.Unsettled, "not reached       1\n", "note: kept what was seen in "+name+", the same command goes on from there\n")
 
 	before := len(site.Requests())
-	has(t, one.run(t.Context(), t), report.Right, "ok                2\n", "note: 2 answers are of an earlier run, the oldest of 20")
+	has(t, one.run(t.Context(), t), report.Right, "ok                2\n", "note: 3 answers are of an earlier run, the oldest of 20")
 
 	for _, request := range site.Requests()[before:] {
 		if strings.HasSuffix(request.URL, "/a") {

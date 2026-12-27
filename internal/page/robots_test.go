@@ -24,6 +24,7 @@ func TestObeysRobotsTxt(t *testing.T) {
 		{"nothing", "User-agent: *\nDisallow:\n", "", "/ /a"},
 		{"another robot", "User-agent: other\nDisallow: /\n", "", "/a"},
 		{"own group wins", everything + "\nUser-Agent: GoogleBot\nDisallow: /b\n", "/b /b/c /bc", "/a"},
+		{"a robot with its version", everything + "User-agent: Googlebot/2.1\nDisallow: /b", "/b", "/a"},
 		{"own group is empty", everything + "User-agent: googlebot\n", "", "/a"},
 		{"two names", "User-agent: other\nUser-agent: googlebot\nDisallow: /a\nUser-agent: third\nDisallow: /b", "/a", "/b"},
 		{"longest rule", "User-agent: *\nDisallow: /a\nAllow: /a/b\n", "/a /a/c", "/a/b /a/b/c"},

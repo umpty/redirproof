@@ -88,7 +88,7 @@ func TestReadsAList(t *testing.T) {
 	t.Parallel()
 
 	found := read(t, "\xef\xbb\xbf"+site+"/a\r\n# old ones\n\n/b/\n/new\n/c?id=1\n/c?id=2\n/d\n/d\nHTTP://old.example.com/a\nhttps://www.old.example.com/b\n/style.css\nnonsense\n/static/x/y")
-	expect(t, found, "file: 11 known addresses, 1 line could not be read, the first is line 13; 2 known addresses were left out by --ignore",
+	expect(t, found, "file: 11 known addresses, left out 1 line with # in front, 1 line could not be read, the first is line 13",
 		"2 /d", "1 /c?id=2", "1 http://old.example.com/a scheme", "1 https://www.old.example.com/b www+slash")
 
 	if found.Unread != 1 {
@@ -157,8 +157,8 @@ func TestReadsAnAccessLog(t *testing.T) {
 
 	found := read(t, log.String())
 	expect(t, found, "file: 12 known addresses, left out 2 requests answered with an error, left out 1 request answered with a redirect, "+
-		"left out 1 request with another method than GET, 2 requests with a query that the map does not have counted as the address without it, "+
-		"2 lines could not be read, the first is line 11; 1 known address was left out by --ignore",
+		"left out 1 request with another method than GET, 2 requests with a query counted as the address without it, "+
+		"2 lines could not be read, the first is line 11",
 		"2 /d", "2 /reset/***", `1 /quote%5C%22d`, "1 /user/***", "1 /a-long-title-of-2030-for-a-page", "1 /e")
 
 	if text := fmt.Sprintf("%+v", found); strings.Contains(text, "jane") || strings.Contains(text, "s3cret") || strings.Contains(text, "192.0.2.7") {
@@ -169,6 +169,35 @@ func TestReadsAnAccessLog(t *testing.T) {
 	if err := shown.Read("file", strings.NewReader(log.String())); err != nil || !strings.Contains(strings.Join(lost(shown), " "), "jane@example.com") {
 		t.Errorf("lost = %q, %v, want all of it", lost(shown), err)
 	}
+}
+
+func TestHidesWhatLooksLikeASecret(t *testing.T) {
+	t.Parallel()
+
+	for path, want := range map[string]string{
+		"/reset/Ab3-xYz_91kLmNoPqRsTuVwXyZ": "/reset/***", "/s/a1b2c3d4e5f60718": "/s/***", "/u/key_of_51HxAbCdEfGhIj": "/u/***",
+		"/in/Qwerty12Uiop34As.Zxcvbn56Mlkj78": "/in/***", "/cart.php;jsessionid=1A2B": "/cart.php;***",
+		"/in/QWxhZGRpbjpvcGVuU2VzYW1lQWxs": "/in/***", "/me%40example.com/x": "/***/x",
+		"/2030/12/a-long-title-about-iphone15-and-more.html": "/2030/12/a-long-title-about-iphone15-and-more.html",
+		"/Products/ABC-1234/WinterJackets":                   "/Products/ABC-1234/WinterJackets",
+	} {
+		found := finder(t, false)
+		if err := found.Read("file", strings.NewReader(fmt.Sprintf(line, "GET "+path+" HTTP/1.1", "200"))); err != nil {
+			t.Fatal(err)
+		}
+
+		if got := lost(found); len(got) != 1 || got[0] != "1 "+want {
+			t.Errorf("%s = %q, want %q", path, got, want)
+		}
+	}
+}
+
+func TestDoubtsAQueryThatMayBeAPage(t *testing.T) {
+	t.Parallel()
+
+	content := fmt.Sprintf(line, "GET /a?p=s3cret HTTP/1.1", "200") + fmt.Sprintf(line, "GET /a?p=12 HTTP/1.1", "200") +
+		fmt.Sprintf(line, "GET /a?utm_source=s3cret&gclid=1 HTTP/1.1", "200") + fmt.Sprintf(line, "GET /x?p=1 HTTP/1.1", "200")
+	expect(t, read(t, content), "file: 4 known addresses, 2 requests with a query counted as the address without it", "2 /a?p=*** query", "1 /x")
 }
 
 func TestRefusesFilesWithoutAddresses(t *testing.T) {

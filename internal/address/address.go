@@ -564,12 +564,17 @@ func (v Values) Add(from *Address) {
 	}
 
 	v["#"+decode(from.fragment)] = true
+
+	for part := range strings.SplitSeq(from.path, "/") {
+		_, behind, _ := strings.Cut(part, ";")
+		v[";"+decode(behind)] = true
+	}
 }
 
 // Show writes the whole address. A value that is not known becomes ***, because a server can put a secret there.
 // When there are no known values at all, not even an empty set, everything is shown.
 func (v Values) Show(address *Address) string {
-	shown := address.Origin() + address.path
+	shown := address.Origin() + v.path(address.path)
 
 	if address.hasQuery {
 		parts := strings.Split(address.query, "&")
@@ -589,6 +594,22 @@ func (v Values) Show(address *Address) string {
 	}
 
 	return shown + "#" + secret
+}
+
+// path hides the session that some servers write behind a semicolon.
+func (v Values) path(path string) string {
+	if v == nil || !strings.Contains(path, ";") {
+		return path
+	}
+
+	parts := strings.Split(path, "/")
+	for index, part := range parts {
+		if name, behind, found := strings.Cut(part, ";"); found && !v[";"+decode(behind)] {
+			parts[index] = name + ";" + secret
+		}
+	}
+
+	return strings.Join(parts, "/")
 }
 
 func (v Values) part(part string) string {

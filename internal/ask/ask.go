@@ -3,6 +3,7 @@
 package ask
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -52,6 +53,8 @@ const (
 	Silent Kind = "silent"
 	// Limited is a server that keeps asking to wait.
 	Limited Kind = "limited"
+	// Packed is a page in a format that nobody asked for.
+	Packed Kind = "packed"
 	// GaveUp is a host that is no longer asked.
 	GaveUp Kind = "gave up"
 )
@@ -68,8 +71,9 @@ type Answer struct {
 	Failure *Failure
 	Body    []byte
 	Status  int
-	// Cut tells that the page is longer than what was read.
-	Cut bool
+	// Cut tells that there is more than what was read.
+	Cut     bool
+	machine string
 	// Page tells that this is a web page. Of other files the body holds the start.
 	Page bool
 	// Empty tells that there was no body at all.
@@ -103,14 +107,16 @@ type Client struct {
 	transport *http.Transport
 	pace      *pace
 	hosts     map[string]*host
-	settings  Settings
-	lock      sync.Mutex
-	asked     int
+	// closed are the machines that asked for a longer rest than the user allows, whatever name they are asked under.
+	closed   map[string]string
+	settings Settings
+	lock     sync.Mutex
+	asked    int
 }
 
 // New makes a client.
 func New(settings *Settings) *Client {
-	client := &Client{settings: *settings, pace: newPace(settings.Rate), hosts: map[string]*host{}}
+	client := &Client{settings: *settings, pace: newPace(settings.Rate), hosts: map[string]*host{}, closed: map[string]string{}}
 	if client.settings.Patience == 0 {
 		client.settings.Patience = patience
 	}
@@ -123,6 +129,7 @@ func New(settings *Settings) *Client {
 		MaxIdleConnsPerHost:    settings.Parallel,
 		IdleConnTimeout:        time.Minute,
 		MaxResponseHeaderBytes: headers,
+		TLSHandshakeTimeout:    dialTimeout,
 	}
 
 	return client
@@ -142,20 +149,14 @@ func (c *Client) Asked() int {
 // Get asks for one address and does not follow a redirect. The error only says that the run was stopped.
 func (c *Client) Get(ctx context.Context, to *address.Address, as *Visitor) (*Answer, error) {
 	for try := 1; ; try++ {
-		if reason := c.reason(to.Host()); reason != "" {
+		if reason := c.reason(to.Host(), ""); reason != "" {
 			return failed(GaveUp, reason), nil
-		}
-
-		if err := c.pace.wait(ctx); err != nil {
-			return nil, err
 		}
 
 		answer := c.once(ctx, to, as)
 		if err := context.Cause(ctx); err != nil {
 			return nil, fmt.Errorf("stopped: %w", err)
 		}
-
-		c.obey(to.Host(), answer)
 
 		wait, again := c.consider(to.Host(), answer, try)
 		if !again {
@@ -171,14 +172,14 @@ func (c *Client) Get(ctx context.Context, to *address.Address, as *Visitor) (*An
 func failed(kind Kind, text string) *Answer { return &Answer{Failure: &Failure{kind, text}} }
 
 // obey rests when an answer that is no refusal asks for it, such as a redirect that is not to be followed at once.
-func (c *Client) obey(name string, answer *Answer) {
+func (c *Client) obey(name, machine string, answer *Answer) {
 	wait, given := retryAfter(answer.Header, time.Now())
 	if !given || refuses(answer) {
 		return
 	}
 
 	if wait > c.settings.MaxWait {
-		c.giveUp(name, "it asks to wait "+plain.Duration(wait)+", --max-wait is "+plain.Duration(c.settings.MaxWait))
+		c.leave(name, machine, "it asks to wait "+plain.Duration(wait)+", --max-wait is "+plain.Duration(c.settings.MaxWait))
 
 		return
 	}
@@ -254,7 +255,7 @@ func (c *Client) limited(name string, answer *Answer, try int) (again bool) {
 	if wait > c.settings.MaxWait {
 		text := "it answers " + status + " and asks to wait " + plain.Duration(wait) + ", --max-wait is " +
 			plain.Duration(c.settings.MaxWait)
-		c.giveUp(name, text)
+		c.leave(name, answer.machine, text)
 
 		*answer = *failed(Limited, text)
 
@@ -268,7 +269,7 @@ func (c *Client) limited(name string, answer *Answer, try int) (again bool) {
 	}
 
 	text := "it answers " + status + " after " + strconv.Itoa(tries) + " tries"
-	c.giveUp(name, text)
+	c.leave(name, answer.machine, text)
 
 	*answer = *failed(Limited, text)
 
@@ -312,18 +313,28 @@ func (c *Client) state(name string) *host {
 	return state
 }
 
-func (c *Client) reason(name string) string {
+// reason says why a host or the machine behind it is not asked any more, or nothing.
+func (c *Client) reason(name, machine string) string {
 	c.lock.Lock()
 	defer c.lock.Unlock()
 
-	return c.state(name).gaveUp
+	if reason := c.state(name).gaveUp; reason != "" {
+		return reason
+	}
+
+	return c.closed[machine]
 }
 
-func (c *Client) giveUp(name, reason string) {
+func (c *Client) leave(name, machine, reason string) {
 	c.lock.Lock()
 	defer c.lock.Unlock()
 
-	c.state(name).gaveUp = "not asked any more: " + reason
+	reason = "not asked any more: " + reason
+	c.state(name).gaveUp = reason
+
+	if machine != "" {
+		c.closed[machine] = reason
+	}
 }
 
 func (c *Client) strike(name, reason string) {
@@ -360,13 +371,6 @@ func (c *Client) forgive(name string) {
 }
 
 func (c *Client) once(ctx context.Context, to *address.Address, as *Visitor) *Answer {
-	ctx, cancel := context.WithTimeout(ctx, c.settings.Timeout)
-	defer cancel()
-
-	c.lock.Lock()
-	c.asked++
-	c.lock.Unlock()
-
 	begin := time.Now()
 	answer := c.exchange(ctx, to, as)
 
@@ -392,6 +396,11 @@ func (c *Client) exchange(ctx context.Context, to *address.Address, as *Visitor)
 		return failed(Silent, err.Error())
 	}
 
+	gate := &gate{client: c, name: to.Host()}
+
+	ctx, cancel := gate.open(ctx)
+	defer cancel()
+
 	request := (&http.Request{
 		Method: http.MethodGet, URL: target, Host: to.Authority(), Header: http.Header{},
 		Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
@@ -400,18 +409,31 @@ func (c *Client) exchange(ctx context.Context, to *address.Address, as *Visitor)
 
 	response, err := c.transport.RoundTrip(request)
 	if err != nil {
-		return c.explain(err)
+		return c.explain(ctx, err)
 	}
 
 	if as.Jar != nil {
 		as.Jar.SetCookies(target, response.Cookies())
 	}
 
-	answer := &Answer{Status: response.StatusCode, Header: response.Header}
+	answer := &Answer{Status: response.StatusCode, Header: response.Header, machine: gate.machine}
 	answer.Page = isPage(response.Header)
 
-	if err := answer.read(response); err != nil {
-		return c.explain(err)
+	// The rest begins with the headers. A body can take long, and others would go on asking meanwhile.
+	c.obey(to.Host(), gate.machine, answer)
+
+	if refuses(answer) {
+		_ = response.Body.Close() //nolint:errcheck // nobody reads it
+
+		return answer
+	}
+
+	if err := answer.read(response, as.Whole); err != nil {
+		return c.explain(ctx, err)
+	}
+
+	if coding := response.Header.Get("Content-Encoding"); answer.Status == http.StatusOK && coding != "" && !strings.EqualFold(coding, "identity") {
+		return failed(Packed, "the page is packed with "+coding+", which nobody asked for")
 	}
 
 	return answer
@@ -419,11 +441,13 @@ func (c *Client) exchange(ctx context.Context, to *address.Address, as *Visitor)
 
 // read takes the page when there is one, and the start of another file. The rest of an answer says nothing, but as long as
 // it is short it is read, so that the connection can be used again.
-func (a *Answer) read(response *http.Response) error {
+//
+//nolint:revive // who wants the whole file is a fact about the visitor
+func (a *Answer) read(response *http.Response, whole bool) error {
 	most := int64(leftover)
 
 	wanted := a.Status == http.StatusOK
-	if wanted && (a.Page || strings.HasSuffix(response.Request.URL.Path, "/robots.txt")) {
+	if wanted && (a.Page || whole) {
 		most = Longest
 	}
 
@@ -441,7 +465,8 @@ func (a *Answer) read(response *http.Response) error {
 	}
 
 	a.Empty = len(body) == 0
-	a.Cut = a.Page && int64(len(body)) > most
+	a.Page = a.Page || holdsPage(response.Header, body)
+	a.Cut = int64(len(body)) > most
 	a.Body = body[:min(int64(len(body)), most)]
 
 	return nil
@@ -454,13 +479,25 @@ func isPage(header http.Header) bool {
 	return slices.Contains([]string{"", "text/html", "application/xhtml+xml"}, strings.TrimSpace(kind))
 }
 
+// holdsPage knows the pages that are sent as XML.
+func holdsPage(header http.Header, body []byte) bool {
+	const start = 1024
+
+	return strings.Contains(header.Get("Content-Type"), "xml") &&
+		bytes.Contains(bytes.ToLower(body[:min(len(body), start)]), []byte("<html"))
+}
+
 // explain turns an error of the network into words. The errors of Go can hold the whole address, so only the cause is used.
-func (c *Client) explain(err error) *Answer {
+func (c *Client) explain(ctx context.Context, err error) *Answer {
+	if stopped, ok := errors.AsType[*leftError](context.Cause(ctx)); ok {
+		return failed(GaveUp, stopped.reason)
+	}
+
 	if answer := explainRefusal(err); answer != nil {
 		return answer
 	}
 
-	if timeout, ok := errors.AsType[net.Error](err); ok && timeout.Timeout() || errors.Is(err, context.DeadlineExceeded) {
+	if timeout, ok := errors.AsType[net.Error](err); ok && timeout.Timeout() || errors.Is(context.Cause(ctx), errSlow) {
 		return failed(Silent, "no answer within "+plain.Duration(c.settings.Timeout))
 	}
 

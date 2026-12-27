@@ -100,6 +100,10 @@ func (r *Report) JSON(to io.Writer) error {
 		})
 	}
 
+	for _, left := range r.Left {
+		lines = append(lines, &noteLine{"note", "left out: " + plain.Text(left)})
+	}
+
 	for _, note := range r.Notes {
 		lines = append(lines, &noteLine{"note", plain.Text(note)})
 	}
@@ -232,6 +236,10 @@ func (r *Report) CSV(to io.Writer) error {
 // Remarks writes the notes and the verdict, for when the report itself is a table.
 func (r *Report) Remarks(to io.Writer) error {
 	var text strings.Builder
+
+	for _, left := range r.Left {
+		text.WriteString("left out: " + plain.Text(left) + "\n")
+	}
 
 	for _, note := range r.Notes {
 		text.WriteString("note: " + plain.Text(note) + "\n")

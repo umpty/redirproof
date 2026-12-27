@@ -62,8 +62,18 @@ func (g *groups) name(robot string) {
 		g.names, g.inRules = nil, false
 	}
 
-	g.names = append(g.names, strings.ToLower(robot))
-	g.found = g.found || strings.EqualFold(robot, g.robot)
+	// Googlebot/2.1 means googlebot.
+	robot = strings.ToLower(robot)
+	if end := strings.IndexFunc(robot, endsName); end >= 0 {
+		robot = robot[:end]
+	}
+
+	g.names = append(g.names, robot)
+	g.found = g.found || robot == g.robot
+}
+
+func endsName(letter rune) bool {
+	return (letter < 'a' || letter > 'z') && !strings.ContainsRune("*-_", letter)
 }
 
 func (g *groups) add(one rule) {

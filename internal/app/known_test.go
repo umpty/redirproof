@@ -29,7 +29,7 @@ func TestFindsWhatTheMapForgets(t *testing.T) {
 	got := (&visit{site: site, table: tableA, arguments: []string{"--known", name, "--ignore", "*.png"}}).run(t.Context(), t)
 	has(t, got, report.Faulty, "ok                1\nlost              1\n  http://old.example.test/forgotten is in "+name+" 2 times\n",
 		"spelling          1\n  http://old.example.test/a/ is in "+name+", and the map has it with another slash: --also slash looks at that\n",
-		"1 known address is not in the map, 1 line or spelling of known addresses not settled\n", "1 known address was left out by --ignore\n")
+		"1 known address is not in the map, 1 line or spelling of known addresses not settled\n", "left out: 1 known address by --ignore\n")
 
 	for _, request := range site.Requests() {
 		if request.URL == "http://"+oldHost+"/forgotten" {

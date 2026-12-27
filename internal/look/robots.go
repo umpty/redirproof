@@ -54,7 +54,9 @@ func (r *Result) places() []*address.Address {
 }
 
 func (s *Survey) readRobots(ctx context.Context, file *address.Address) {
-	way, err := s.follow.Follow(ctx, file, &ask.Visitor{})
+	robot := ask.Robot()
+
+	way, err := s.follow.Follow(ctx, file, &robot)
 
 	s.lock.Lock()
 	defer s.lock.Unlock()

@@ -18,6 +18,7 @@ import (
 	"github.com/umpty/redirproof/internal/address"
 	"github.com/umpty/redirproof/internal/ask"
 	"github.com/umpty/redirproof/internal/command"
+	"github.com/umpty/redirproof/internal/known"
 	"github.com/umpty/redirproof/internal/look"
 	"github.com/umpty/redirproof/internal/plain"
 	"github.com/umpty/redirproof/internal/report"
@@ -59,14 +60,14 @@ func Check(ctx context.Context, input *command.Input, around *Surroundings) (rep
 		return report.Unsettled, err
 	}
 
-	known, values := collect(table)
+	places, values := collect(table)
 
 	finder, err := readKnown(input, table)
 	if err != nil {
 		return report.Unsettled, err
 	}
 
-	follower := look.NewFollower(known, input.Hosts)
+	follower := look.NewFollower(places, input.Hosts)
 	err = checkRules(input.Connect, follower)
 	if err != nil {
 		return report.Unsettled, err
@@ -112,8 +113,8 @@ func Check(ctx context.Context, input *command.Input, around *Surroundings) (rep
 
 	found := &report.Report{
 		Results: results, Addresses: len(table.Rows), Values: values, All: input.All, Quiet: input.Quiet, Version: around.Version,
-		Requests: client.Asked(), Known: missing(finder, input, turns),
-		Notes: slices.Concat(notes(table, input, values), survey.Notes(), finder.Notes(), manners(input.Also, skipped)),
+		Requests: client.Asked(), Left: left(table, finder), Known: missing(finder, input, turns),
+		Notes: slices.Concat(notes(table, input, values), survey.Notes(), files(results), finder.Notes(), manners(input.Also, skipped)),
 	}
 
 	if book != nil {
@@ -165,17 +166,17 @@ func readMap(input *command.Input, around *Surroundings) (*sheet.Sheet, error) {
 	return table, nil
 }
 
-func collect(table *sheet.Sheet) (known []address.Address, values address.Values) {
+func collect(table *sheet.Sheet) (places []address.Address, values address.Values) {
 	values = address.Values{}
 
 	for index := range table.Rows {
 		row := &table.Rows[index]
 
-		known = append(known, row.Old)
+		places = append(places, row.Old)
 		values.Add(&row.Old)
 
 		if row.Want.Gone == 0 {
-			known = append(known, row.Want.New)
+			places = append(places, row.Want.New)
 			values.Add(&row.Want.New)
 		}
 	}
@@ -183,7 +184,7 @@ func collect(table *sheet.Sheet) (known []address.Address, values address.Values
 	// This one comes from --also query.
 	values["redirproof"] = true
 
-	return known, values
+	return places, values
 }
 
 // checkRules refuses a rule for a host that is not there, because with a typing error the public server would be tested.
@@ -304,6 +305,38 @@ func manners(also []look.Extra, skipped map[look.Extra]int) []string {
 	return said
 }
 
+// left is what the user left out, in the map or with --ignore.
+func left(table *sheet.Sheet, finder *known.Finder) []string {
+	var said []string
+
+	if table.Comments > 0 {
+		said = append(said, plain.Count(table.Comments, "line of the map that starts", "lines of the map that start")+" with #")
+	}
+
+	if count := finder.Ignored(); count > 0 {
+		said = append(said, plain.Count(count, "known address", "known addresses")+" by --ignore")
+	}
+
+	return said
+}
+
+// files says that a file is not read to its end, so that nobody takes it for whole.
+func files(results []look.Result) []string {
+	count := 0
+
+	for index := range results {
+		if way := results[index].Way; way != nil && way.Last.Page != nil && !way.Last.Page.HTML && way.Last.Page.Cut {
+			count++
+		}
+	}
+
+	if count == 0 {
+		return nil
+	}
+
+	return []string{"read only the first 64 kB of " + plain.Count(count, "file that is", "files that are") + " no web page"}
+}
+
 func notes(table *sheet.Sheet, input *command.Input, values address.Values) []string {
 	var said []string
 
@@ -313,11 +346,6 @@ func notes(table *sheet.Sheet, input *command.Input, values address.Values) []st
 
 	if table.Repeated > 0 {
 		said = append(said, plain.Count(table.Repeated, "line says", "lines say")+" the same as an earlier one")
-	}
-
-	if table.Comments > 0 {
-		said = append(said, plain.Count(table.Comments, "line starts", "lines start")+" with # and "+
-			plain.Choose(table.Comments, "was", "were")+" left out")
 	}
 
 	if len(table.Ignored) > 0 {

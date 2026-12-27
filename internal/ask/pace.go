@@ -21,7 +21,7 @@ const (
 
 // pace spaces the requests of the whole run. There are no bursts: after each request comes one full interval.
 type pace struct {
-	next time.Time
+	last time.Time
 	held time.Time
 	// allowed is the shortest time between two requests that the user allows, and least the one that the servers bear.
 	allowed  time.Duration
@@ -37,44 +37,38 @@ func newPace(rate float64) *pace {
 	return &pace{allowed: least, least: least, interval: least}
 }
 
-// wait returns when the next request may leave.
+// wait returns when the next request may leave. It has to be called right before that, because it looks at the clock when it
+// returns and not before: also after the machine slept, two requests are one interval apart.
 func (p *pace) wait(ctx context.Context) error {
 	for {
-		turn := p.reserve()
-
-		if err := sleep(ctx, time.Until(turn)); err != nil {
-			return err
-		}
-
-		if p.free(turn) {
+		left := p.take()
+		if left <= 0 {
 			return nil
 		}
-	}
-}
 
-func (p *pace) reserve() time.Time {
-	p.lock.Lock()
-	defer p.lock.Unlock()
-
-	turn := time.Now()
-
-	for _, later := range []time.Time{p.next, p.held} {
-		if later.After(turn) {
-			turn = later
+		if err := sleep(ctx, left); err != nil {
+			return err
 		}
 	}
-
-	p.next = turn.Add(p.interval)
-
-	return turn
 }
 
-// free tells whether no server asked for rest since the turn was given.
-func (p *pace) free(turn time.Time) bool {
+// take says how long to wait, or takes the turn when that is over.
+func (p *pace) take() time.Duration {
 	p.lock.Lock()
 	defer p.lock.Unlock()
 
-	return !p.held.After(turn)
+	now := time.Now()
+
+	left := p.held.Sub(now)
+	if !p.last.IsZero() {
+		left = max(left, p.last.Add(p.interval).Sub(now))
+	}
+
+	if left <= 0 {
+		p.last = now
+	}
+
+	return left
 }
 
 // rest lets nothing leave before the moment.

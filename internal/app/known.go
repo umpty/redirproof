@@ -100,7 +100,7 @@ func missing(finder *known.Finder, input *command.Input, turns []look.Turn) []re
 }
 
 func settles(differs []string, also []look.Extra) string {
-	if len(differs) == 1 && !slices.Contains(also, look.Extra(differs[0])) {
+	if len(differs) == 1 && differs[0] != "query" && !slices.Contains(also, look.Extra(differs[0])) {
 		return "--also " + differs[0] + " looks at that"
 	}
 

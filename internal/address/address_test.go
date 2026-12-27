@@ -157,12 +157,13 @@ func TestHidesValuesThatTheUserDidNotWrite(t *testing.T) {
 	t.Parallel()
 
 	values := address.Values{}
-	values.Add(parse(t, "https://example.com/a?id=9&plain#here"))
+	values.Add(parse(t, "https://example.com/a;known?id=9&plain#here"))
 
 	for _, test := range []struct{ text, want string }{
 		{"https://example.com/b?id=9&token=s3cret&s3cret&x=&plain", "https://example.com/b?id=9&token=***&***&x=&plain"},
 		{"https://example.com/b#token=s3cret", "https://example.com/b#***"},
 		{"https://example.com/b#here", "https://example.com/b#here"},
+		{"https://example.com/b;id=s3cret/c;known?x=", "https://example.com/b;***/c;known?x="},
 		{letterB, letterB},
 	} {
 		if got := values.Show(parse(t, test.text)); got != test.want {

@@ -91,13 +91,15 @@ type Sites struct {
 }
 
 type reader struct {
-	sites  Sites
-	sheet  *Sheet
-	first  map[string]*Row
-	faults []string
-	more   int
-	old    int
-	target int
+	sites Sites
+	sheet *Sheet
+	first map[string]*Row
+	// written are the old addresses in the letters of the map.
+	written map[string]bool
+	faults  []string
+	more    int
+	old     int
+	target  int
 }
 
 // Read reads a map. When a line cannot be used it reads the others too, and the error names them all.
@@ -118,7 +120,7 @@ func Read(from io.Reader, sites Sites) (*Sheet, error) {
 		return nil, err
 	}
 
-	rows := &reader{sites: sites, sheet: sheet, first: map[string]*Row{}}
+	rows := &reader{sites: sites, sheet: sheet, first: map[string]*Row{}, written: map[string]bool{}}
 	if err := rows.read(content); err != nil {
 		return nil, err
 	}
@@ -177,7 +179,7 @@ func (r *reader) read(content []byte) error {
 
 		switch {
 		case isBlank(record):
-		case strings.HasPrefix(strings.TrimSpace(record[0]), "#"):
+		case r.isComment(record):
 			r.sheet.Comments++
 		case header:
 			header, columns = false, len(record)
@@ -245,7 +247,7 @@ func firstLine(table *csv.Reader) ([]string, error) {
 			return nil, fmt.Errorf("first line: %w", err)
 		}
 
-		if !isBlank(record) && !strings.HasPrefix(strings.TrimSpace(record[0]), "#") {
+		if !isBlank(record) && (!startsWithSign(record) || slices.ContainsFunc(record, isOldName)) {
 			return record, nil
 		}
 	}
@@ -267,6 +269,16 @@ func (r *reader) header(record []string, old, target int) error {
 	}
 
 	return nil
+}
+
+// isComment tells whether a line starts with a number sign. A line with an old address in its place is none, whatever
+// number or mark stands before it.
+func (r *reader) isComment(record []string) bool {
+	return startsWithSign(record) && (r.old >= len(record) || !looksLikeAddress(record[r.old])) && !slices.ContainsFunc(record, isOldName)
+}
+
+func startsWithSign(record []string) bool {
+	return strings.HasPrefix(strings.TrimSpace(record[0]), "#")
 }
 
 func isBlank(record []string) bool {
@@ -315,13 +327,21 @@ func (r *reader) row(line int, record []string) {
 	}
 
 	key := row.Old.Key()
-
 	earlier, known := r.first[key]
+
 	if !known {
 		r.first[key] = row
-		r.sheet.Rows = append(r.sheet.Rows, *row)
+	}
 
-		return
+	// %C3%A9 and %c3%a9 are the same address, and yet some servers know only one of them.
+	if written := row.Old.Written(); !r.written[written] {
+		r.written[written] = true
+
+		if !known || earlier.Want.key() == row.Want.key() {
+			r.sheet.Rows = append(r.sheet.Rows, *row)
+
+			return
+		}
 	}
 
 	if earlier.Want.key() != row.Want.key() {

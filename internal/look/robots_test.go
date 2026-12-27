@@ -54,6 +54,11 @@ func TestSeesWhatRobotsTxtCloses(t *testing.T) {
 			server{oldSite + "/robots.txt": "301 " + newSite + "/robots.txt", newSite + "/robots.txt": everything},
 			"robots is closed for search engines by /robots.txt; robots leads to https://new.example/b, which is closed",
 		},
+		{
+			"a file under another name",
+			server{newSite + "/robots.txt": "301 /robots-live.txt", newSite + "/robots-live.txt": everything},
+			"robots leads to https://new.example/b, which is closed",
+		},
 		{"no answer", server{oldSite + "/robots.txt": "fail silent"}, "unanswered may be closed for search engines: /robots.txt gave no answer: because"},
 		{"an error", server{oldSite + "/robots.txt": "500"}, "unanswered may be closed for search engines"},
 		{"elsewhere", server{oldSite + "/robots.txt": "301 https://evil.example/"}, "leads to a host that is not in the map"},

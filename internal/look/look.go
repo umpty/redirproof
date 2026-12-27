@@ -16,6 +16,13 @@ import (
 // farthest is how many redirects are followed. Search engines stop there too.
 const farthest = 10
 
+// These are the headers by which a server tells visitors apart.
+const (
+	byAgent    = "user-agent"
+	byLanguage = "accept-language"
+	byCookie   = "cookie"
+)
+
 // Asker sends one request.
 type Asker interface {
 	Get(ctx context.Context, to *address.Address, as *ask.Visitor) (*ask.Answer, error)
@@ -185,7 +192,7 @@ func (f *Follower) Look(ctx context.Context, at *address.Address, as *ask.Visito
 			return nil, err //nolint:wrapcheck // it only says that the run was stopped
 		}
 
-		return learn(at, answer), nil
+		return learn(at, as, answer), nil
 	}
 
 	key := as.Name + " " + at.Written()
@@ -210,7 +217,7 @@ func (f *Follower) Look(ctx context.Context, at *address.Address, as *ask.Visito
 	var answer *ask.Answer
 
 	if answer, found.err = f.asker.Get(ctx, at, as); found.err == nil {
-		found.fact = learn(at, answer)
+		found.fact = learn(at, as, answer)
 
 		if f.keep != nil && lasts(key, found.fact) {
 			f.keep(key, found.fact)
@@ -222,10 +229,11 @@ func (f *Follower) Look(ctx context.Context, at *address.Address, as *ask.Visito
 
 // lasts tells whether an answer is worth keeping for a later run.
 func lasts(key string, fact *Fact) bool {
-	return fact.Failure == nil && !hides(fact.Status) && fact.Status < http.StatusInternalServerError && !strings.Contains(key, nowhere) && !strings.HasSuffix(key, robotsPath)
+	return fact.Failure == nil && !hides(fact.Status) && fact.Status < http.StatusInternalServerError && !strings.Contains(key, nowhere) && !strings.HasPrefix(key, ask.Robot().Name+" ") &&
+		(fact.Page == nil || fact.Page.Block == "" && fact.Page.Unclear == "" && !fact.Page.Cut)
 }
 
-func learn(at *address.Address, answer *ask.Answer) *Fact {
+func learn(at *address.Address, as *ask.Visitor, answer *ask.Answer) *Fact {
 	fact := &Fact{Failure: answer.Failure, Status: answer.Status}
 	if fact.Failure != nil {
 		return fact
@@ -236,7 +244,7 @@ func learn(at *address.Address, answer *ask.Answer) *Fact {
 		fact.Varies = varies(answer.Header)
 	}
 
-	if answer.Status == http.StatusOK && at.Path() == robotsPath {
+	if answer.Status == http.StatusOK && as.Whole {
 		fact.Robots = readRobots(answer.Body)
 	}
 
@@ -255,7 +263,11 @@ func varies(header http.Header) []string {
 	for _, value := range header.Values("Vary") {
 		for part := range strings.SplitSeq(strings.ToLower(value), ",") {
 			name := strings.TrimSpace(part)
-			if slices.Contains([]string{"user-agent", "accept-language", "cookie"}, name) && !slices.Contains(names, name) {
+			if name == "*" {
+				return []string{byAgent, byLanguage, byCookie}
+			}
+
+			if slices.Contains([]string{byAgent, byLanguage, byCookie}, name) && !slices.Contains(names, name) {
 				names = append(names, name)
 			}
 		}

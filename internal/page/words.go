@@ -31,13 +31,23 @@ func saysNumber(title, number string, own map[string]bool) bool {
 	})
 }
 
-// saysBlocked tells whether a title is that of a page for robots, or of a site that is closed.
+// saysBlocked tells whether a title is that of a page for robots, or of a site that is closed. Short words count only when
+// they are the whole title, because a page can also be about them.
 func saysBlocked(title string) bool {
-	return containsAny(strings.ToLower(title), []string{
-		"just a moment", "attention required", "access denied", "access to this page has been denied", "are you a robot", "are you human",
-		"captcha", "security check", "human verification", "verify you are human", "robot check", "bot verification", "pardon our interruption",
-		"checking your browser", "ddos-guard", "too many requests", "rate limit", "request blocked", "service unavailable",
-		"temporarily unavailable", "under maintenance", "maintenance mode",
+	title = strings.ToLower(title)
+
+	whole := title
+	for _, end := range []string{" | ", " - ", " \u2013 ", " \u2014 ", ": "} {
+		whole, _, _ = strings.Cut(whole, end)
+	}
+
+	return slices.Contains([]string{
+		"just a moment", "attention required", "access denied", "access forbidden", "forbidden", "blocked", "request blocked", "captcha",
+		"security check", "too many requests", "429 too many requests", "rate limit exceeded", "service unavailable",
+		"503 service unavailable", "maintenance", "under maintenance", "site under maintenance", "maintenance mode", "robot check",
+	}, strings.Trim(whole, " .!\u2026")) || containsAny(title, []string{
+		"access to this page has been denied", "are you a robot", "are you human", "human verification", "verify you are human", "bot verification",
+		"pardon our interruption", "checking your browser", "ddos-guard", "temporarily unavailable", "is under maintenance",
 	})
 }
 

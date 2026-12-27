@@ -107,6 +107,26 @@ func TestGivesBackEveryAnswer(t *testing.T) {
 	}
 }
 
+func TestClosesAFileThatOthersCanRead(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no such modes")
+	}
+
+	name := filepath.Join(t.TempDir(), "run")
+	if err := os.WriteFile(name, nil, 0o644); err != nil { //nolint:gosec // that is the point
+		t.Fatal(err)
+	}
+
+	book, _ := mustOpen(t, name, time.Now())
+	shut(t, book)
+
+	if about, err := os.Stat(name); err != nil || about.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v, %v", about.Mode(), err)
+	}
+}
+
 func TestForgetsOldAnswers(t *testing.T) {
 	t.Parallel()
 

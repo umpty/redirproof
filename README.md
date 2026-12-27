@@ -112,7 +112,7 @@ A large map takes a while: 20,000 addresses at five requests a second take about
 - A server that answers 429, or 503 with `Retry-After`, gets the rest it asks for. When that is longer than `--max-wait`, it is not asked again.
 - Only GET, without cookies, and only to hosts in the map, with or without `www`, and those that `--host` names. Other redirects are reported and not followed.
 - An address inside a private network is not asked unless `--connect` names it.
-- It asks for `robots.txt` and for a few addresses with `redirproof-no-such-page` in their name.
+- It asks for `robots.txt` and for a few addresses with `redirproof-` and random letters in their name.
 - It calls itself redirproof, with its version and address, or what `--agent` says. It connects directly and does not use a proxy.
 
 ## Development

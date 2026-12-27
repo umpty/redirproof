@@ -69,12 +69,19 @@ func (j *Journal) read(want *heading, now time.Time, recall func(string, *look.F
 	reader := bufio.NewReader(j.file)
 
 	first, err := reader.ReadBytes('\n')
-	if errors.Is(err, io.EOF) && len(first) == 0 {
-		return j.write(want)
+	fresh := errors.Is(err, io.EOF) && len(first) == 0
+
+	if err := belongs(first, want); err != nil && !fresh {
+		return err
 	}
 
-	if err := belongs(first, want); err != nil {
-		return err
+	// It holds whole addresses, with what servers put into them.
+	if err := j.file.Chmod(ownerOnly); err != nil {
+		return fmt.Errorf("make it readable by the owner only: %w", err)
+	}
+
+	if fresh {
+		return j.write(want)
 	}
 
 	whole := int64(len(first))

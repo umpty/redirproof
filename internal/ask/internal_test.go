@@ -348,3 +348,17 @@ func TestFindsThePlaceOfAHost(t *testing.T) {
 		t.Errorf("Text() = %q", got)
 	}
 }
+
+func TestIsNoSlowerWhenANameCannotBeLookedUp(t *testing.T) {
+	t.Parallel()
+
+	client := New(&Settings{Rate: 5, Parallel: 1, MaxWait: time.Minute})
+
+	if _, again := client.failure("old.example.test", &Failure{Kind: Unnamed}, 1); !again || client.pace.slower() != 1 {
+		t.Errorf("again = %t, slower = %v", again, client.pace.slower())
+	}
+
+	if _, again := client.failure("old.example.test", &Failure{Kind: Silent}, 1); !again || client.pace.slower() == 1 {
+		t.Errorf("a server that is silent: again = %t, slower = %v", again, client.pace.slower())
+	}
+}

@@ -32,8 +32,8 @@ type Survey struct {
 	failed  map[string]string
 	robots  map[string]*page.Robots
 	silent  map[string]string
-	// frames are the titles and headlines that a site puts on every page, also on that of a real error.
-	frames map[string]map[string]bool
+	// again are the second answers for pages that look like others, or nothing when there was no page.
+	again  map[string]*page.Page
 	limits []string
 	first  map[string]address.Address
 	left   map[string]int
@@ -57,7 +57,7 @@ func NewSurvey(follower *Follower, rows []sheet.Row) *Survey {
 	survey := &Survey{
 		follow: follower, missing: map[string][]stand{}, starts: map[string]*Way{}, barred: map[string]int{}, failed: map[string]string{},
 		robots: map[string]*page.Robots{}, silent: map[string]string{}, first: map[string]address.Address{}, left: map[string]int{},
-		frames: map[string]map[string]bool{},
+		again: map[string]*page.Page{},
 	}
 	seen := map[string]bool{}
 	count := map[string]int{}
@@ -201,7 +201,8 @@ func (s *Survey) try(ctx context.Context, probe *address.Address) {
 	case err != nil:
 		s.failed[probe.Origin()] = "the run was stopped"
 	case fact.Refusal != nil:
-		s.refused(probe.Origin(), fact.Refusal)
+		// A page with status 200 that looks like the page of a real error is one too.
+		s.missing[probe.Origin()] = append(s.missing[probe.Origin()], stand{page: fact.Refusal})
 	case fact.Failure != nil:
 		s.failed[scope(probe)] = fact.Failure.Text
 	case fact.Status == http.StatusForbidden, fact.Status == http.StatusInternalServerError:
@@ -211,20 +212,6 @@ func (s *Survey) try(ctx context.Context, probe *address.Address) {
 	case fact.Page != nil:
 		s.missing[probe.Origin()] = append(s.missing[probe.Origin()], one)
 	}
-}
-
-// refused keeps the page of a real error. A page with status 200 that looks like it is one too. When the start page has the
-// same title and headline, they are on every page of the site and tell nothing.
-func (s *Survey) refused(origin string, one *page.Page) {
-	if start := s.starts[origin]; start != nil && sameHead(start.Last.Page, one) {
-		if s.frames[origin] == nil {
-			s.frames[origin] = map[string]bool{}
-		}
-
-		s.frames[origin][headOf(one)] = true
-	}
-
-	s.missing[origin] = append(s.missing[origin], stand{page: one})
 }
 
 // scope is what an answer for an address that does not exist says something about: the site, or one script on it.

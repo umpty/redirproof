@@ -20,6 +20,8 @@ One for every look at an old address, in the order of the map.
 | `findings` | What is not right, the most serious first, each with `kind`, `text` and `certain` |
 | `allowed` | The same for what `--allow` let through |
 
+Pages that show the same as others have one finding `same-page` each, while the text for people has one line for all of them.
+
 `redirproof help check` explains every kind.
 
 ## `known`

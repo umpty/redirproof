@@ -110,6 +110,7 @@ func Check(ctx context.Context, input *command.Input, around *Surroundings) (rep
 	}
 
 	survey.AskAgain(ctx, input.Parallel)
+	survey.AskTwice(ctx, results, input.Parallel)
 	survey.Compare(results, values)
 
 	for index := range results {
@@ -134,10 +135,12 @@ func Check(ctx context.Context, input *command.Input, around *Surroundings) (rep
 
 // renew asks again for what is faulty with an answer of an earlier run. A new answer can show that an old one is wrong too.
 func renew(ctx context.Context, follower *look.Follower, survey *look.Survey, results []look.Result, rules *look.Rules, parallel int) {
+	survey.AskTwice(ctx, results, parallel)
 	survey.Compare(results, rules.Values)
 
 	for look.Again(ctx, follower, results, rules, parallel, func() {}) > 0 {
 		survey.AskRobots(ctx, results, parallel)
+		survey.AskTwice(ctx, results, parallel)
 		survey.Compare(results, rules.Values)
 	}
 }

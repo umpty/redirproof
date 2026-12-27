@@ -301,6 +301,18 @@ func (f *Follower) Look(ctx context.Context, at *address.Address, as *ask.Visito
 	return found.fact, found.err
 }
 
+// Afresh asks once more for an address that was asked for before, and keeps nothing of it.
+func (f *Follower) Afresh(ctx context.Context, at *address.Address) (*Fact, error) {
+	as := ask.Visitor{}
+
+	answer, err := f.asker.Get(ctx, at, &as)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // it only says that the run was stopped
+	}
+
+	return learn(at, &as, answer), nil
+}
+
 // lasts tells whether an answer is worth keeping for a later run.
 func lasts(key string, fact *Fact) bool {
 	return fact.Failure == nil && !hides(fact.Status) && fact.Status < http.StatusInternalServerError && !strings.Contains(key, nowhere) && !strings.HasPrefix(key, ask.Robot().Name+" ") &&

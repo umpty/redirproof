@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/umpty/redirproof/internal/address"
@@ -168,6 +169,10 @@ func (r *Report) counts(text *strings.Builder) {
 
 		line(string(kind), len(results))
 
+		if kind == look.SamePage {
+			results = r.grouped(text, results)
+		}
+
 		shown := results
 		if !r.All && len(results) > examples {
 			shown = results[:examples]
@@ -187,6 +192,70 @@ func (r *Report) counts(text *strings.Builder) {
 	if skipped > 0 {
 		line("not reached", skipped)
 	}
+}
+
+// grouped writes one line for the addresses that show one page, and returns the results that still need a line of their own.
+func (r *Report) grouped(text *strings.Builder, results []*look.Result) []*look.Result {
+	groups := map[string][]*look.Result{}
+	names := []string{}
+
+	for _, result := range results {
+		name := result.Group.Name
+		if len(groups[name]) == 0 {
+			names = append(names, name)
+		}
+
+		groups[name] = append(groups[name], result)
+	}
+
+	slices.SortStableFunc(names, func(one, other string) int { return len(groups[other]) - len(groups[one]) })
+
+	for index, name := range names {
+		if index == examples && !r.All {
+			text.WriteString("  and " + plain.Count(len(names)-index, "group", "groups") + " more, --all prints them\n")
+
+			break
+		}
+
+		text.WriteString("  " + plain.Text(r.group(groups[name])) + "\n")
+	}
+
+	if r.All {
+		return results
+	}
+
+	return nil
+}
+
+// group says what some addresses share, with two examples from the title that most of them have.
+func (r *Report) group(results []*look.Result) string {
+	heads := map[string][]*look.Result{}
+	most := ""
+
+	for _, result := range results {
+		head := result.Group.Head
+		heads[head] = append(heads[head], result)
+
+		if len(heads[head]) > len(heads[most]) {
+			most = head
+		}
+	}
+
+	text := plain.Count(len(results), "address leads to a page", "addresses lead to pages") + " with " + heads[most][0].Group.Text
+	if len(heads) > 1 {
+		text += ", " + plain.Number(len(heads)) + " titles in all"
+	}
+
+	examples := []string{r.example(heads[most][0])}
+	if last := len(heads[most]) - 1; last > 0 {
+		examples = append(examples, r.example(heads[most][last]))
+	}
+
+	return text + ", such as " + strings.Join(examples, " and ") + ": --allow same-page lets this through"
+}
+
+func (r *Report) example(result *look.Result) string {
+	return r.Values.Show(&result.Way.Place) + " (line " + strconv.Itoa(result.Row.Line) + ")"
 }
 
 func (r *Report) known(text *strings.Builder, line func(string, int)) {

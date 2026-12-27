@@ -27,6 +27,8 @@ type progress struct {
 	rate    float64
 	slower  float64
 	slowest float64
+	// said is how many times slower the last line about it told.
+	said    float64
 	lock    sync.Mutex
 	watched bool
 	quiet   bool
@@ -74,26 +76,34 @@ func (p *progress) step() {
 	p.print(fmt.Sprintf("%s of %s, about %s left", plain.Number(p.done), plain.Number(p.total), plain.Duration(left)))
 }
 
-// pace says that a server is in trouble and the run became slower, or that it is over. Without that a run seems to hang.
+// pace says that a server is in trouble and the run became slower. Without that a run seems to hang. A server that is in
+// trouble now and then would give a line each time, so the next one comes when it is much worse than what was said.
 func (p *progress) pace(slower float64) {
+	const much = 4
+
 	p.lock.Lock()
 	defer p.lock.Unlock()
 
 	p.slower = slower
 	p.slowest = max(p.slowest, slower)
 
-	text := "a server is busy, refuses or gives no answer, so the run goes on with " + p.speed(slower) + " in place of " + p.speed(1)
-	if slower == 1 {
-		text = "the servers answer well again, so the run goes on with " + p.speed(1)
+	if slower == 1 || p.said > 0 && slower < much*p.said {
+		return
 	}
 
+	p.said = slower
+	p.say("a server is busy, refuses or gives no answer, so the run goes on with " + p.speed(slower) + " in place of " + p.speed(1) +
+		", about " + plain.Duration(p.left()) + " left at this pace, and faster when the server answers well again")
+}
+
+func (p *progress) say(text string) {
 	if p.quiet && !p.watched {
 		return
 	}
 
 	p.print("")
 
-	_, _ = io.WriteString(p.to, "redirproof: "+text+", about "+plain.Duration(p.left())+" left\n") //nolint:errcheck // it is only about time
+	_, _ = io.WriteString(p.to, "redirproof: "+text+"\n") //nolint:errcheck // it is only about time
 }
 
 func (p *progress) speed(slower float64) string {
@@ -116,4 +126,13 @@ func (p *progress) notes() []string {
 	return []string{"a server was busy, refused or gave no answer, and the run went down to " + p.speed(p.slowest)}
 }
 
-func (p *progress) end() { p.print("") }
+func (p *progress) end() {
+	p.lock.Lock()
+	defer p.lock.Unlock()
+
+	p.print("")
+
+	if p.said > 0 {
+		p.say("the run took " + plain.Duration(time.Since(p.begin)) + ", at the slowest with " + p.speed(p.slowest))
+	}
+}

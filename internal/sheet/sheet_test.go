@@ -17,7 +17,7 @@ const (
 	plainMap = "https://old.example/a,https://new.example/b\n"
 	first    = "1 https://old.example/a https://new.example/b"
 	second   = "2 https://old.example/a https://new.example/b"
-	pattern  = "line 2: a pattern"
+	pattern  = "line 2: a rule for many addresses"
 	noTable  = "neither two addresses"
 )
 
@@ -82,6 +82,14 @@ func TestReadsTables(t *testing.T) {
 			"1 https://old.example/%C3%A9 https://new.example/b", "2 https://old.example/%c3%a9 https://new.example/b",
 		}},
 		{"signs that are no pattern", "/film_(1999)+x,/a%2A$b\n", []string{"1 https://old.example/film_(1999)+x https://new.example/a%2A$b"}},
+		{"signs of a rule in a word", "/s?q=Dr.+Meier,/tag/St.+Gallen\n/asp(.net)-course,/save-$100-today\n/wiki/C*-algebra,/ke$\n/save-$5-off,/a\n/below/$5,/for/$5\n", []string{
+			"1 https://old.example/s?q=Dr.+Meier https://new.example/tag/St.+Gallen",
+			"2 https://old.example/asp(.net)-course https://new.example/save-$100-today",
+			"3 https://old.example/wiki/C*-algebra https://new.example/ke$",
+			"4 https://old.example/save-$5-off https://new.example/a",
+			"5 https://old.example/below/$5 https://new.example/for/$5",
+		}},
+		{"line ends of an old Mac", "/a,/b\r/c,/d\r", []string{"1 https://old.example/a https://new.example/b", "2 https://old.example/c https://new.example/d"}},
 		{"fragment", "/a,/b#c\n", []string{"1 https://old.example/a https://new.example/b#c"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -144,12 +152,16 @@ func TestRefusesAMapWithFaults(t *testing.T) {
 		{"conflict with gone", plainMap + "https://old.example/a,410\n", "line 2: the same old address as in line 1"},
 		{"a number with a sign and no scheme", "id,old,new\n#2,old.example/b,https://new.example/b\n", "line 2: the old address does not start"},
 		{"a number with a sign and no address", "id,old,new\n#2,,https://new.example/b\n", "line 2: no old address"},
-		{"a star", plainMap + "https://old.example/blog/*,https://new.example/blog\n", "line 2: a pattern and no address"},
+		{"a star", plainMap + "https://old.example/blog/*,https://new.example/blog\n", "with a * in the place of a name"},
 		{"a star in the new address", plainMap + "https://old.example/c,https://new.example/*\n", pattern},
 		{"a group", plainMap + "https://old.example/blog/(.*),https://new.example/blog/$1\n", pattern},
 		{"a splat", plainMap + "https://old.example/c,https://new.example/news/:splat\n", pattern},
 		{"a name in braces", plainMap + "https://old.example/c/{id},https://new.example/c\n", pattern},
-		{"an end", plainMap + "https://old.example/c$,https://new.example/c\n", pattern},
+		{"an expression", plainMap + "https://old.example/c/[^/]+$,https://new.example/c\n", "with a regular expression in it"},
+		{"any letters", plainMap + "https://old.example/c/.*,https://new.example/c\n", "with a regular expression in it"},
+		{"a file of any name", plainMap + "https://old.example/*.pdf,https://new.example/c\n", "with a * in the place of a name"},
+		{"a value", plainMap + "https://old.example/c/:slug,https://new.example/c\n", "with a name such as :slug"},
+		{"a copy", plainMap + "https://old.example/c,https://new.example/news/$1\n", "takes a part of the old one"},
 		{"broken quote", plainMap + "\"https://old.example/c,https://new.example/c\n", "line 2: "},
 		{"password", plainMap + "https://me:hunter2@old.example/c,https://new.example/c\n", "line 2: the old address holds a user name"},
 	} {

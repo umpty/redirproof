@@ -193,6 +193,8 @@ func (j *judge) failed() {
 		j.here(Dead, "cannot be opened: "+failure.Text)
 	case ask.Private:
 		j.here(Unanswered, failure.Text+": name it with --connect to look there")
+	case ask.Unnamed:
+		j.here(Unanswered, "was not asked: "+failure.Text)
 	case ask.NoRule, ask.Silent, ask.Limited, ask.GaveUp, ask.Packed:
 		j.here(Unanswered, "gives no answer: "+failure.Text)
 	}

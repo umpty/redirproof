@@ -24,7 +24,7 @@ Run the same command again to update. With Homebrew: `brew install umpty/tap/red
 
 ## Usage
 
-A map is a table with an old and a new address on each line, as a spreadsheet saves it. A page that is gone on purpose has 410. Every address is written out: a pattern such as `/blog/*` is refused with its line number.
+A map is a table with an old and a new address on each line, as a spreadsheet saves it. A page that is gone on purpose has 410. Every address is written out: a rule for many of them, such as `/blog/*`, is refused with its line number.
 
 ```csv
 old,new
@@ -60,9 +60,11 @@ An address is right when one permanent redirect leads to the new address, and th
 - addresses that `robots.txt` closes: a search engine that may not ask for an old address never finds out that it moved
 - `noindex`, a canonical address that points elsewhere, and a page that sends its visitors on
 
-What it takes for an error page is a doubt, and somebody has to look. Two pages that differ only in numbers, such as `Item 7` and `Item 8`, pass when their headline names their address. So do two pages with one title and headline and another text, and the pages of a list. A note counts them. Three things of one name on addresses that do not name them are a doubt, and `--allow same-page` lets those through.
+What it takes for an error page is a doubt, and somebody has to look. A title says little: on some sites every page has the same one. So when pages share a title and a headline and differ in their text, it asks for some of them a second time, 60 at most. A page that is as different from itself as from the others is one page with a list or a counter in it, and that is a doubt. A page that stays what it was is one of its own.
 
-Three things are not noticed. It compares addresses with the map, and cannot tell whether the page there is what a visitor of the old one looked for. JavaScript is never run: a page that is empty without it is reported, but one that sends its visitors on with it is not. And a page that says in its own words that a product is gone, on a site whose error page looks different, passes for a page.
+When the text of three pages or more is mostly the same too, that is a doubt as well, except for the languages and versions of one page and for pages that name their address in the headline. Such pages get one line together, and `--allow same-page` lets them through. What passes although it looks like another page is counted in a note.
+
+Three things are not noticed. It compares addresses with the map, and cannot tell whether the page there is what a visitor of the old one looked for. JavaScript is never run: a page that is empty without it is reported, but one that sends its visitors on with it is not. And a page that says in its own words that a product is gone, on a site whose error page looks different, passes for a page, also when its headline is `Item 37`.
 
 `redirproof help check` lists every kind of finding and every option. A server for tests usually keeps search engines out: `--allow noindex --allow robots` lets that through and counts it.
 
@@ -98,7 +100,7 @@ redirproof check map.csv --also scheme --also www --also slash --also query --al
 redirproof check map.csv --known sitemap.xml --known access.log --ignore '*.css' --ignore '/assets/*'
 ```
 
-`--known` takes a sitemap, an access log in the usual format of Apache and nginx, or a list with one address on each line, also packed with gzip. A table, an index of sitemaps and a log in another format are refused. What is not in the map is reported as `lost`, the most asked for first. Those addresses are not asked for. Of an access log only the path is used. Names, numbers, referrers and values in queries are dropped, and parts of a path that look like a mail address or a token are written as `***`.
+`--known` takes a sitemap, an access log in the usual format of Apache and nginx, or a list with one address on each line, also packed with gzip. A table, an index of sitemaps and a log in another format, such as that of IIS, CloudFront or a load balancer, are refused. What is not in the map is reported as `lost`, the most asked for first. Those addresses are not asked for. Of an access log only the path is used. Names, numbers, referrers and values in queries are dropped, and parts of a path that look like a mail address or a token are written as `***`.
 
 ### In a script
 
@@ -114,10 +116,10 @@ A large map takes a while: 20,000 addresses at five requests a second take about
 
 - Five requests a second for all hosts together, evenly spaced, unless `--rate` says otherwise.
 - A server that answers 429, or 503 with `Retry-After`, gets the rest it asks for, under all its names. When that is longer than `--max-wait`, it is not asked again. A later run with the same `--resume` file keeps to it too.
-- After errors or refusals it goes slower, says so on standard error with the time that is left, and tries the old pace again when the server answers well for a while.
+- After errors or refusals it goes slower, says so on standard error with the time that is left, and tries the old pace again when the server answers well for a while. The next line about it comes when it is four times slower than that, and one at the end says how long the run took.
 - Only GET, without cookies, and only to hosts in the map, with or without `www`, and those that `--host` names. Other redirects are reported and not followed.
 - An address inside a private network is not asked unless `--connect` names it.
-- It asks for `robots.txt` and for a few addresses with `redirproof-` and random letters in their name.
+- It asks for `robots.txt`, for a few addresses with `redirproof-` and random letters in their name, and for up to 60 pages a second time.
 - It calls itself redirproof, with its version and address, or what `--agent` says. It speaks HTTP/1.1, connects directly and does not use a proxy.
 
 ## Development

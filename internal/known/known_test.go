@@ -15,6 +15,8 @@ import (
 	"github.com/umpty/redirproof/internal/sheet"
 )
 
+const isTable = "is a table"
+
 const (
 	empty = "holds no addresses"
 	site  = "https://old.example.com"
@@ -209,7 +211,11 @@ func TestRefusesFilesWithoutAddresses(t *testing.T) {
 		"<sitemapindex><sitemap><loc>https://old.example.com/s.xml</loc></sitemap></sitemapindex>": "index of sitemaps",
 		"<html><body>": "is XML, and no sitemap", "<urlset><url>": "read the sitemap", "<urlset></urlset>": empty,
 		`{"request":{"uri":"/a"}}`: "holds JSON", "#Software: IIS\n#Fields: date cs-uri\n2030-01-01 /a\n": "a line of field names",
-		"Top pages,Clicks\nhttps://old.example.com/a,12\n": "is a table", "https://old.example.com/a\t12\n": "is a table",
+		"Top pages,Clicks\nhttps://old.example.com/a,12\n": isTable, "https://old.example.com/a\t12\n": isTable,
+		"https://old.example.com/a,12\nhttps://old.example.com/b,7\n": isTable, "/a;Home\n/b;Contact\n": isTable, "/a 12\n/b 7\n": isTable,
+		"\"/a\",\"Home\"\n/b?x=1,2,14\n": isTable, "/a,/b\r/c,/d\r": isTable,
+		"http 2030-01-01T10:00:00.123456Z app/shop/50dc6c 192.0.2.1:2817 10.0.0.1:80 0.0 0.0 0.0 200 200 34 366 \"GET http://old.example.com:80/a HTTP/1.1\" \"curl\" - -\n": "a load balancer of AWS",
+		"2030-01-01T10:00:00.123456Z shop 192.0.2.1:2817 10.0.0.1:80 0.0 0.0 0.0 200 200 0 29 \"GET http://old.example.com:80/a HTTP/1.1\" \"curl\" - -\n":                   "a load balancer of AWS",
 		"<urlset>" + strings.Repeat("<a>", 2000): "no sitemap", "\x1f\x8bnonsense": "unpack",
 	} {
 		if err := finder(t, false).Read("file", strings.NewReader(content)); err == nil || !strings.Contains(err.Error(), want) {
@@ -220,6 +226,14 @@ func TestRefusesFilesWithoutAddresses(t *testing.T) {
 	if err := known.NewFinder(nil, nil, nil, false).Read("file", strings.NewReader("/a\n")); err == nil || !strings.Contains(err.Error(), "--old") {
 		t.Errorf("a path without a site: %v", err)
 	}
+}
+
+func TestReadsAddressesWithACommaAndOldLineEnds(t *testing.T) {
+	t.Parallel()
+
+	expect(t, read(t, "/thema,12.html\n/index.php?id=1,2,3\n"), "file: 2 known addresses", "1 /thema,12.html", "1 /index.php?id=1,2,3")
+	expect(t, read(t, "/index.php?id=1,2\n/index.php?id=3,4\n"), "file: 2 known addresses", "1 /index.php?id=1,2", "1 /index.php?id=3,4")
+	expect(t, read(t, "/c\r/d\r"), "file: 2 known addresses", "1 /c", "1 /d")
 }
 
 func TestSurvivesAVeryLongLine(t *testing.T) {

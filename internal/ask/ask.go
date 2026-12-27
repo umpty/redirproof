@@ -49,6 +49,8 @@ const (
 	Certificate Kind = "certificate"
 	// NoHost is a name that does not exist.
 	NoHost Kind = "no host"
+	// Unnamed is a name that could not be looked up, which says nothing about the server.
+	Unnamed Kind = "unnamed"
 	// Silent is a server that cannot be reached, or that stops halfway.
 	Silent Kind = "silent"
 	// Limited is a server that keeps asking to wait.
@@ -285,11 +287,13 @@ func (c *Client) consider(name string, answer *Answer, try int) (wait time.Durat
 }
 
 func (c *Client) failure(name string, failure *Failure, try int) (wait time.Duration, again bool) {
-	if failure.Kind != Silent {
+	switch failure.Kind { //nolint:exhaustive // after the others there is nothing to try again
+	case Silent:
+		c.pace.trouble()
+	case Unnamed:
+	default:
 		return 0, false
 	}
-
-	c.pace.trouble()
 
 	if try < networkTry {
 		return time.Duration(try) * c.settings.Patience / short, true
@@ -608,7 +612,7 @@ func explainRefusal(err error) *Answer {
 			return failed(NoHost, "there is no host with this name")
 		}
 
-		return failed(Silent, "the name of the host cannot be looked up")
+		return failed(Unnamed, "the name of the host could not be looked up, because the DNS server gave no answer")
 	}
 
 	return nil

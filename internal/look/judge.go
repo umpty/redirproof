@@ -260,7 +260,7 @@ func (j *judge) compare(status int) {
 func (j *judge) unmoved() {
 	switch end := j.way.Last.Page; {
 	case end.Block != "":
-		j.add(Blocked, "shows a page for robots or a closed site, "+quote(end.Block))
+		j.add(Blocked, "shows a page for robots or a closed site, "+j.quote(end.Block))
 	case end.Refresh != nil:
 		j.add(Unmoved, "answers with a page that sends visitors on to "+j.values.Show(end.Refresh)+", which is no redirect")
 	default:
@@ -294,23 +294,14 @@ func (j *judge) reads() {
 	j.looksLike(end)
 }
 
-// from is the old address.
-func (j *judge) from() *address.Address {
-	if len(j.way.Hops) > 0 {
-		return &j.way.Hops[0].From
-	}
-
-	return &j.way.Place
-}
-
 // looksLike finds what is no page, although the server says so.
 func (j *judge) looksLike(end *page.Page) {
 	switch {
 	case end.Block != "":
-		j.here(Blocked, "shows a page for robots or a closed site, "+quote(end.Block))
+		j.here(Blocked, "shows a page for robots or a closed site, "+j.quote(end.Block))
 	case end.Error != "":
-		j.here(SoftError, "answers 200 and calls itself "+quote(end.Error))
-	case end.Unlike && page.PromisesFile(j.from().Path()):
+		j.here(SoftError, "answers 200 and calls itself "+j.quote(end.Error))
+	case end.Unlike:
 		j.here(SoftError, "is a web page and not the file that its name promises")
 	case end.Empty && !end.HTML:
 		j.here(Empty, "is an empty file")
@@ -323,7 +314,27 @@ func (j *judge) looksLike(end *page.Page) {
 	}
 }
 
-func quote(text string) string { return "\"" + text + "\"" }
+// quote writes a title. An error page can repeat an address in it, with values that nobody is to see.
+func (j *judge) quote(title string) string {
+	words := strings.Fields(title)
+
+	for index, word := range words {
+		if j.values == nil {
+			break
+		}
+
+		parts := strings.Split(word, "&")
+		for place, part := range parts {
+			if name, value, found := strings.Cut(part, "="); found && value != "" && !j.values[value] {
+				parts[place] = name + "=***"
+			}
+		}
+
+		words[index] = strings.Join(parts, "&")
+	}
+
+	return `"` + strings.Join(words, " ") + `"`
+}
 
 func (j *judge) gone(status int) {
 	switch {

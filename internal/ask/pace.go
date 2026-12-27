@@ -2,6 +2,7 @@ package ask
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -17,10 +18,20 @@ const (
 	double = 2
 	// crawl is the slowest pace for a server that keeps refusing, however fast the user allows.
 	crawl = 2 * time.Second
+	// brief is how long a request waits for its turn on an open connection. For longer it goes back into the queue, because
+	// servers close a connection on which nothing happens.
+	brief = time.Second
 )
 
+var errLate = errors.New("it is not the turn of this request yet")
+
 // pace spaces the requests of the whole run. There are no bursts: after each request comes one full interval.
+//
+// A request passes two points. It waits for its place in the queue before a connection is opened, so that no connection
+// stays open for nothing until the server closes it. And it takes its turn on the open connection, right before it leaves,
+// because only that moment counts for the server.
 type pace struct {
+	next time.Time
 	last time.Time
 	held time.Time
 	// allowed is the shortest time between two requests that the user allows, and least the one that the servers bear.
@@ -37,13 +48,55 @@ func newPace(rate float64) *pace {
 	return &pace{allowed: least, least: least, interval: least}
 }
 
-// wait returns when the next request may leave. It has to be called right before that, because it looks at the clock when it
-// returns and not before: also after the machine slept, two requests are one interval apart.
-func (p *pace) wait(ctx context.Context) error {
+// queue returns when it is about time to open a connection.
+func (p *pace) queue(ctx context.Context) error {
+	for {
+		place := p.reserve()
+
+		if err := sleep(ctx, time.Until(place)); err != nil {
+			return err
+		}
+
+		if !p.resting() {
+			return nil
+		}
+	}
+}
+
+func (p *pace) reserve() time.Time {
+	p.lock.Lock()
+	defer p.lock.Unlock()
+
+	place := time.Now()
+
+	for _, later := range []time.Time{p.next, p.held} {
+		if later.After(place) {
+			place = later
+		}
+	}
+
+	p.next = place.Add(p.interval)
+
+	return place
+}
+
+func (p *pace) resting() bool {
+	p.lock.Lock()
+	defer p.lock.Unlock()
+
+	return p.held.After(time.Now())
+}
+
+// turn waits a short time for the moment to send, or says that it takes longer.
+func (p *pace) turn(ctx context.Context) error {
 	for {
 		left := p.take()
-		if left <= 0 {
+
+		switch {
+		case left <= 0:
 			return nil
+		case left > brief:
+			return errLate
 		}
 
 		if err := sleep(ctx, left); err != nil {

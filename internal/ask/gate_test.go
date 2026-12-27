@@ -22,7 +22,7 @@ func all(t *testing.T, client *ask.Client, hosts ...string) {
 	var workers sync.WaitGroup
 
 	for index, host := range hosts {
-		to, err := address.Parse("http://" + host + "/" + strconv.Itoa(index))
+		to, err := address.Parse(schemeOf(host) + host + "/" + strconv.Itoa(index))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -35,6 +35,14 @@ func all(t *testing.T, client *ask.Client, hosts ...string) {
 	}
 
 	workers.Wait()
+}
+
+func schemeOf(host string) string {
+	if strings.HasPrefix(host, "late.") {
+		return "https://"
+	}
+
+	return "http://"
 }
 
 // apart checks that the requests did not come all at once. A busy machine can hold up the first one, so a third is enough.
@@ -96,10 +104,10 @@ func TestTakesTheTurnWhenTheConnectionIsThere(t *testing.T) {
 
 	const interval = 100 * time.Millisecond
 
-	site := fake.Start(t, func(http.ResponseWriter, *http.Request) {}, name)
-	where := strings.Split(site.Connect(name)[1], "=")[1]
+	site := fake.Start(t, func(http.ResponseWriter, *http.Request) {}, "late.example.test")
+	where := strings.Split(site.Connect(name)[3], "=")[1]
 
-	// Connections stay closed for a while and then open all at once.
+	// The handshakes hang for a while, and then all of them end at once.
 	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +189,7 @@ func TestLeavesTheWholeMachineAlone(t *testing.T) {
 		}
 	}, name)
 	chosen := settings(t, site)
-	chosen.Rate = 2
+	chosen.Rate = 1
 
 	second, err := ask.ParseConnect("other.example.test=" + strings.Split(site.Connect(name)[1], "=")[1])
 	if err != nil {
@@ -200,6 +208,39 @@ func TestLeavesTheWholeMachineAlone(t *testing.T) {
 	}
 }
 
+func TestKeepsNoConnectionOpenWhileItRests(t *testing.T) {
+	t.Parallel()
+
+	var asked atomic.Int32
+
+	site := fake.StartHasty(t, func(writer http.ResponseWriter, _ *http.Request) {
+		if asked.Add(1) == 1 {
+			writer.Header().Set("Retry-After", "3")
+			writer.WriteHeader(http.StatusTooManyRequests)
+		}
+	}, 500*time.Millisecond, name)
+
+	client := open(t, settings(t, site))
+	all(t, client, name, name, name, name, name, name)
+
+	if sent, arrived := client.Asked(), len(site.Requests()); arrived != 7 || sent > arrived+3 {
+		t.Errorf("%d requests were counted and %d arrived, want 7 and hardly more", sent, arrived)
+	}
+}
+
+func TestReadsAPageWithAWrongWordForItsPacking(t *testing.T) {
+	t.Parallel()
+
+	site := fake.Start(t, func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Content-Encoding", "utf-8")
+		fake.Page(writer, "", "hello")
+	}, name)
+
+	if answer := get(t, open(t, settings(t, site)), "http://"+name+"/"); !strings.Contains(string(answer.Body), "hello") {
+		t.Errorf("answer = %+v", answer)
+	}
+}
+
 func TestRestsFromTheHeadersOn(t *testing.T) {
 	t.Parallel()
 
@@ -210,7 +251,7 @@ func TestRestsFromTheHeadersOn(t *testing.T) {
 			return
 		}
 
-		writer.Header().Set("Retry-After", "1")
+		writer.Header().Set("Retry-After", "2")
 		writer.WriteHeader(http.StatusTooManyRequests)
 
 		// The body comes slowly.
@@ -222,18 +263,18 @@ func TestRestsFromTheHeadersOn(t *testing.T) {
 			select {
 			case <-request.Context().Done():
 				return
-			case <-time.After(50 * time.Millisecond):
+			case <-time.After(75 * time.Millisecond):
 			}
 		}
 	}, name)
 	chosen := settings(t, site)
-	chosen.Rate = 5
+	chosen.Rate = 1
 
-	all(t, open(t, chosen), name, name, name)
+	all(t, open(t, chosen), name, name)
 
 	requests := site.Requests()
-	if gap := requests[1].Moment.Sub(requests[0].Moment); gap < 900*time.Millisecond {
-		t.Errorf("the second request came after %v, want the rest of a second", gap)
+	if gap := requests[1].Moment.Sub(requests[0].Moment); gap < 1900*time.Millisecond {
+		t.Errorf("the second request came after %v, want the rest of two seconds", gap)
 	}
 }
 

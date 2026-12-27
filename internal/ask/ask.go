@@ -55,6 +55,8 @@ const (
 	Limited Kind = "limited"
 	// Packed is a page in a format that nobody asked for.
 	Packed Kind = "packed"
+	// late is a request that has to go back into the queue. It never leaves this package.
+	late Kind = "late"
 	// GaveUp is a host that is no longer asked.
 	GaveUp Kind = "gave up"
 )
@@ -123,9 +125,10 @@ func New(settings *Settings) *Client {
 	}
 
 	client.transport = &http.Transport{
-		DialContext:            dial(settings.Connect),
-		TLSClientConfig:        &tls.Config{RootCAs: settings.Roots, MinVersion: tls.VersionTLS12},
-		ForceAttemptHTTP2:      true,
+		DialContext:     dial(settings.Connect),
+		TLSClientConfig: &tls.Config{RootCAs: settings.Roots, MinVersion: tls.VersionTLS12},
+		// With HTTP/2 many requests share a connection, and one that has to go back into the queue would take the others along.
+		TLSNextProto:           map[string]func(string, *tls.Conn) http.RoundTripper{},
 		MaxConnsPerHost:        settings.Parallel,
 		MaxIdleConnsPerHost:    settings.Parallel,
 		IdleConnTimeout:        time.Minute,
@@ -154,9 +157,20 @@ func (c *Client) Get(ctx context.Context, to *address.Address, as *Visitor) (*An
 			return failed(GaveUp, reason), nil
 		}
 
+		if err := c.pace.queue(ctx); err != nil {
+			return nil, err
+		}
+
 		answer := c.once(ctx, to, as)
 		if err := context.Cause(ctx); err != nil {
 			return nil, fmt.Errorf("stopped: %w", err)
+		}
+
+		// Nothing was sent, so this was no try.
+		if answer.Failure != nil && answer.Failure.Kind == late {
+			try--
+
+			continue
 		}
 
 		wait, again := c.consider(to.Host(), answer, try)
@@ -399,7 +413,7 @@ func (c *Client) once(ctx context.Context, to *address.Address, as *Visitor) *An
 	begin := time.Now()
 	answer := c.exchange(ctx, to, as)
 
-	if c.settings.Log != nil {
+	if c.settings.Log != nil && (answer.Failure == nil || answer.Failure.Kind != late) {
 		result := strconv.Itoa(answer.Status)
 		if answer.Failure != nil {
 			result = answer.Failure.Text
@@ -457,11 +471,18 @@ func (c *Client) exchange(ctx context.Context, to *address.Address, as *Visitor)
 		return c.explain(ctx, err)
 	}
 
-	if coding := response.Header.Get("Content-Encoding"); answer.Status == http.StatusOK && coding != "" && !strings.EqualFold(coding, "identity") {
+	if coding := response.Header.Get("Content-Encoding"); answer.Status == http.StatusOK && isPacking(coding) {
 		return failed(Packed, "the page is packed with "+coding+", which nobody asked for")
 	}
 
 	return answer
+}
+
+// isPacking knows the ways to pack a page. Some servers write other words there, such as utf-8, and mean nothing by it.
+func isPacking(coding string) bool {
+	return slices.ContainsFunc(strings.Split(strings.ToLower(coding), ","), func(one string) bool {
+		return slices.Contains([]string{"br", "deflate", "zstd", "compress", "x-compress", "gzip", "x-gzip", "dcb", "dcz"}, strings.TrimSpace(one))
+	})
 }
 
 // read takes the page when there is one, and the start of another file. The rest of an answer says nothing, but as long as
@@ -516,6 +537,10 @@ func holdsPage(header http.Header, body []byte) bool {
 func (c *Client) explain(ctx context.Context, err error) *Answer {
 	if stopped, ok := errors.AsType[*leftError](context.Cause(ctx)); ok {
 		return failed(GaveUp, stopped.reason)
+	}
+
+	if errors.Is(context.Cause(ctx), errLate) {
+		return failed(late, "")
 	}
 
 	if answer := explainRefusal(err); answer != nil {

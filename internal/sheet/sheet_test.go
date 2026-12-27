@@ -140,6 +140,8 @@ func TestRefusesAMapWithFaults(t *testing.T) {
 		{"fragment", plainMap + "https://old.example/c#d,https://new.example/c\n", "line 2: a server never sees"},
 		{"conflict", plainMap + "https://OLD.example/%61,https://new.example/c\n", "line 2: the same old address as in line 1"},
 		{"conflict with gone", plainMap + "https://old.example/a,410\n", "line 2: the same old address as in line 1"},
+		{"a number with a sign and no scheme", "id,old,new\n#2,old.example/b,https://new.example/b\n", "line 2: the old address does not start"},
+		{"a number with a sign and no address", "id,old,new\n#2,,https://new.example/b\n", "line 2: no old address"},
 		{"broken quote", plainMap + "\"https://old.example/c,https://new.example/c\n", "line 2: "},
 		{"password", plainMap + "https://me:hunter2@old.example/c,https://new.example/c\n", "line 2: the old address holds a user name"},
 	} {

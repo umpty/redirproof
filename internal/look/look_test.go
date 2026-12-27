@@ -90,7 +90,18 @@ func (s server) other(to *address.Address) (said string, known bool) {
 		plain = err.Error()
 	}
 
-	return strings.NewReplacer("{path}", to.Path(), "{random}", rand.Text(), "{plain}", plain).Replace(said), known
+	return strings.NewReplacer("{path}", to.Path(), "{random}", letters(rand.Text()), "{plain}", plain).Replace(said), known
+}
+
+// letters is a word without digits, because those are left out when pages are compared.
+func letters(word string) string {
+	return strings.Map(func(letter rune) rune {
+		if letter >= '0' && letter <= '9' {
+			return letter - '0' + 'a'
+		}
+
+		return letter
+	}, word)
 }
 
 func parse(t *testing.T, text string) address.Address {
@@ -199,8 +210,9 @@ func TestReadsThePageAtTheEnd(t *testing.T) {
 		{name: "error page", site: server{oldSite + "/a": "301 " + goal, goal: "page <title>Page not found</title>x"}, kinds: softError, text: `calls itself "Page not found"`},
 		{name: "robot check", site: server{oldSite + "/a": "301 " + goal, goal: "page <title>Attention Required!</title>x"}, kinds: blocked},
 		{name: "nothing to see", site: server{oldSite + "/a": "301 " + goal, goal: "page <div id=root></div>"}, kinds: "empty"},
-		{name: "page in place of a file", site: server{oldSite + "/a.pdf": "301 " + goal + ".pdf"}, old: oldSite + "/a.pdf", goal: goal + ".pdf", kinds: softError, text: "not the file"},
-		{name: "page with the name of a file", site: server{oldSite + "/a": "301 " + goal + ".png"}, goal: goal + ".png"},
+		{name: "page in place of a file", site: server{oldSite + "/a": "301 " + goal + ".pdf"}, goal: goal + ".pdf", kinds: softError, text: "not the file"},
+		{name: "page with the name of a file", site: server{oldSite + "/a": "301 " + goal + ".js"}, goal: goal + ".js"},
+		{name: "secret in a title", site: server{oldSite + "/a": "301 " + goal, goal: "page <title>Not found: /b?x=&t=s3cret&u=s3cret</title>x"}, kinds: softError, text: `calls itself "Not found: /b?x=&t=***&u=***"`},
 		{name: "unclear canonical", site: server{oldSite + "/a": "301 " + goal, goal: "page <link rel=canonical href=https:///c>x"}, kinds: unanswered, text: "an original address that cannot be read"},
 		{name: "unclear refresh", site: server{oldSite + "/a": "301 " + goal, goal: "page <meta http-equiv=refresh content='0;url=https:///c'>x"}, kinds: unanswered, text: "a refresh to an address"},
 		{name: "too deep", site: server{oldSite + "/a": "301 " + goal, goal: "page " + strings.Repeat("<div>", 600) + "x"}, kinds: "unanswered empty", text: "too deep"},

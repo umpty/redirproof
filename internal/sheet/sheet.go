@@ -271,10 +271,10 @@ func (r *reader) header(record []string, old, target int) error {
 	return nil
 }
 
-// isComment tells whether a line starts with a number sign. A line with an old address in its place is none, whatever
-// number or mark stands before it.
+// isComment tells whether a line starts with a number sign and says nothing else. When the old addresses stand in another
+// column, the sign can belong to a number, and then only a line without anything behind it is a comment.
 func (r *reader) isComment(record []string) bool {
-	return startsWithSign(record) && (r.old >= len(record) || !looksLikeAddress(record[r.old])) && !slices.ContainsFunc(record, isOldName)
+	return startsWithSign(record) && !slices.ContainsFunc(record, isOldName) && (r.old == 0 || isBlank(record[1:]))
 }
 
 func startsWithSign(record []string) bool {

@@ -3,60 +3,99 @@
 | Field | Value |
 |---|---|
 | Size | tool |
-| Blueprint | |
+| Blueprint | [cli.md](https://github.com/umpty/handbook/blob/main/blueprints/cli.md), and [security-tool.md](https://github.com/umpty/handbook/blob/main/blueprints/security-tool.md) for scope and load |
 | Stack | go |
 | Owner | ssl |
 
 ## Problem
 
-What is hard, slow or impossible today, and for whom.
+A website moves to another domain or gets another structure, and every old address has to lead to the right new one. Search engines take a move only for what it is when one permanent redirect leads straight to a page that exists, that may be indexed and that names itself as the original. Nobody clicks through 5,000 addresses, and the usual checks ask "does it answer", which the home page, an error page with status 200 and a page that blocks robots all do.
 
 ## Users
 
-Who uses this, in what situation, and what they already know.
+Developers, administrators and search engine specialists who move a site. They have a table with old and new addresses, often from a spreadsheet, and a server that is not public yet. They know what a redirect is.
 
 ## Prior art
 
-The best existing tools for this problem. The free ones are used before writing this. A paid one may be judged from its manual and its reviews, and says so.
+The tools that were used ran in a container against one server of our own with 17 old addresses, 12 of them wrong in a way that costs visitors or a place in the search results, and with a map of 400 good ones to see the load.
 
 | Tool | Used or read | Gets right | Gets wrong | We take |
 |---|---|---|---|---|
-| | | | | |
+| [redirmap](https://github.com/mcanotsay/redirmap) 0.1.0 | Used | The same job: a map, each hop, chains, temporary ones, a staging host, a clear report | Passed error pages with status 200, a robot check, `noindex`, a canonical address that points back, a page that sends on, another slash and another order of the query. Sent 801 requests within a second. Called a 429 a missing redirect. Sent the password of `--header` to the other host that a redirect named. `--host` changes the host name in the request, so rules by host name are not tested | One line per kind of fault |
+| [site-migration-toolkit](https://github.com/Bless4x/site-migration-toolkit), of December 2026 | Used | One request after another with a pause, waits as `Retry-After` says, 410 in the map | Passed the same wrong pages. Ends with exit code 0 when rows fail. No way to look at a server that is not public yet. One connection at a time and no way to choose the pace | 410 and 404 in the map |
+| [redirect-test](https://www.npmjs.com/package/redirect-test) 1.1.2 | Used | Writes a table | Looks at the first answer only and never at the page behind it, so a target that is dead passes. Ends with 0 when rows fail. Paths of one host only | |
+| [Hurl](https://hurl.dev) 8 | Read, its manual | Can state every hop exactly | One written test per address | |
+| [lychee](https://github.com/lycheeverse/lychee) 0.24 | Read, its manual | Very fast for dead links | Asks whether something answers, not whether it is the right page | |
+| Screaming Frog SEO Spider | Read, its manual | Complete reports, lists of addresses | Paid above 500 addresses, and a desktop program | |
 
 ## What makes this one worth using
 
-The one or two things this project does clearly better than everything in the table. If there is nothing, the project is not ready to start.
+1. It says that all is right only when it is. It reads the page at the end: error pages with status 200, robot checks, `noindex`, a canonical address elsewhere, a refresh to elsewhere, one page under many addresses. What it could not judge, or did not look at, is named and gives an exit code of its own.
+2. It is polite without being told to: five requests a second for the whole run, no bursts, and a server that asks to wait is not asked again before that.
+3. It tests a server that is not public yet under its real names, so that rules by host name, certificates and the way from http to https are tested as they will be.
 
 ## Stack
 
-Why this stack, following [stack.md](https://github.com/umpty/handbook/blob/main/stack.md), and what was ruled out.
+Go: a network tool that ships as one binary, with HTTP/1.1, HTTP/2 and TLS in the standard library ([stack.md](https://github.com/umpty/handbook/blob/main/stack.md), step 3). `golang.org/x/net` and `golang.org/x/text` read HTML as a browser does, names of hosts with other letters, and old encodings.
 
 ## Scope
 
-What the first release does.
+`redirproof check map.csv`:
+
+- A map from a spreadsheet or an export: commas, semicolons or tabs, UTF-8, UTF-16 or Windows-1252, with or without names above the columns. 410 and 404 for what is gone on purpose.
+- Every old address hop by hop, compared with the map. The kinds of findings are in `redirproof help check`.
+- `--connect` for a server that is not public yet, `--ca` for its certificate, and a password for it from a file.
+- `--also` for other spellings of the old addresses and for other visitors.
+- `--known` for addresses in a sitemap, a list or an access log that the map forgets.
+- Text, JSON lines and CSV. An interrupted run can go on.
 
 ## Non goals
 
-What it will not do.
+- Finding addresses by crawling, writing rules for a server, measuring places in search results.
+- Running pages. A redirect made by JavaScript is not seen, and neither is a page that only exists after JavaScript ran.
+- Judging whether the map itself is a good one, beyond a note when many old addresses share a new one.
 
 ## Updates
 
-How a user installs this and how they update it, from the table in [updates.md](https://github.com/umpty/handbook/blob/main/updates.md). What is stored, and how it migrates.
+One command installs and updates it, with the umpty installer or Homebrew. Nothing is stored between runs but the file of `--resume`, which belongs to one interrupted run and names its version: another version refuses it and starts anew only when the file is removed.
 
 ## Budgets
 
 | Budget | Target | Measured by |
 |---|---|---|
-| | | |
+| Requests in any one second | never more than `--rate` | `TestSpacesRequests`, and a server that counts |
+| Own time per address, with a server on the same machine | under 1 ms | `BenchmarkCheck` |
+| Memory with 20,000 addresses | under 200 MB | `BenchmarkCheck` |
+| Start, `--version` | under 50 ms | by hand, before a release |
 
 ## Entry points
 
-What takes input from outside and what each is defended against. An application or product keeps this in `docs/architecture.md`.
+| Input | Defended against |
+|---|---|
+| Arguments | Parsed into types before anything is asked. A password in an address is refused and never repeated |
+| The map | At most 64 MB. A line that cannot be used stops the run before the first request, with its number. Characters that cannot be seen are refused. The same old address with two new ones is refused |
+| Redirects | Followed only to hosts of the map, with or without `www`, and those of `--host`. At most ten. Never with a password for another host |
+| Places in the network | An address inside a private network is never connected to unless `--connect` names it. It is checked after the name was looked up, on the connection itself |
+| Answers | At most 4 MB of a page and 1 MB of headers, 30 seconds, also when they are compressed. Nothing in a page is run or loaded |
+| Text of a server in the output | What cannot be seen is written out. A value in a query that is not in the map becomes `***` |
+
+It only sends GET, without cookies, so it changes nothing on a server that keeps to the rules of HTTP. HEAD is not used, because servers answer it differently.
+
+## Choices
+
+- **One pace for all hosts together.** The old and the new site are often one machine, and nothing in an address tells.
+- **Faults and doubts are apart.** Exit code 1 is for what is certainly wrong, 3 for what could not be judged. A doubt never ends in 0.
+- **A slash at the end counts.** Most servers send `/a` on to `/a/`, so a map that differs gives a chain for somebody.
+- **A map with one bad line is refused as a whole**, before the first request: a line that is skipped is an address that nobody looks at.
 
 ## Deviations
 
-From the blueprint, each with its reason.
+- Findings carry no CWE or CVSS: they are no security findings.
 
 ## Done
 
-How we know the first release is good enough: concrete, checkable statements.
+- Each of the wrong addresses that the tools above passed is found, by a test that runs the program.
+- A server that counts never sees more requests than allowed, and none before the end of a `Retry-After`.
+- Exit code 0 is impossible with an address that was not looked at.
+- A password never leaves for another host.
+- Every option, exit code and field of the JSON is documented and tested.

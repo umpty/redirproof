@@ -1,0 +1,460 @@
+// Package ask sends the requests of a run: only GET, at the pace that the user allows, and never to a private address
+// that the user did not name.
+package ask
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/umpty/redirproof/internal/address"
+	"github.com/umpty/redirproof/internal/plain"
+)
+
+const (
+	// Longest is how much of a page is read.
+	Longest = 4 << 20
+
+	leftover   = 64 << 10
+	headers    = 1 << 20
+	tries      = 5
+	networkTry = 3
+	patience   = 10 * time.Second
+	strikes    = 5
+	refusals   = 10
+	// short is how many times shorter than Patience the wait is after a failure that is no request to wait.
+	short = 10
+)
+
+// Kind says why there is no answer.
+type Kind string
+
+const (
+	// Private is a host inside a private network.
+	Private Kind = "private"
+	// NoRule is a port of a host that --connect names with other ports only.
+	NoRule Kind = "no rule"
+	// Certificate is a connection that a browser refuses.
+	Certificate Kind = "certificate"
+	// NoHost is a name that does not exist.
+	NoHost Kind = "no host"
+	// Silent is a server that cannot be reached, or that stops halfway.
+	Silent Kind = "silent"
+	// Limited is a server that keeps asking to wait.
+	Limited Kind = "limited"
+	// GaveUp is a host that is no longer asked.
+	GaveUp Kind = "gave up"
+)
+
+// Failure is why there is no answer.
+type Failure struct {
+	Kind Kind
+	Text string
+}
+
+// Answer is what a server said, or why it did not.
+type Answer struct {
+	Header  http.Header
+	Failure *Failure
+	Body    []byte
+	Status  int
+	// Cut tells that the page is longer than what was read.
+	Cut bool
+}
+
+// Settings are the choices of the user.
+type Settings struct {
+	Roots    *x509.CertPool
+	Log      func(moment time.Time, to *address.Address, result string)
+	Agent    string
+	Connect  []Connect
+	Rate     float64
+	Parallel int
+	Timeout  time.Duration
+	MaxWait  time.Duration
+	// Patience is the first wait when a server gives no time, 10 seconds when it is 0.
+	Patience time.Duration
+}
+
+type host struct {
+	gaveUp  string
+	silent  int
+	refused int
+}
+
+// Client asks servers.
+type Client struct {
+	transport *http.Transport
+	pace      *pace
+	hosts     map[string]*host
+	settings  Settings
+	lock      sync.Mutex
+	asked     int
+}
+
+// New makes a client.
+func New(settings *Settings) *Client {
+	client := &Client{settings: *settings, pace: newPace(settings.Rate), hosts: map[string]*host{}}
+	if client.settings.Patience == 0 {
+		client.settings.Patience = patience
+	}
+
+	client.transport = &http.Transport{
+		DialContext:            dial(settings.Connect),
+		TLSClientConfig:        &tls.Config{RootCAs: settings.Roots, MinVersion: tls.VersionTLS12},
+		ForceAttemptHTTP2:      true,
+		MaxConnsPerHost:        settings.Parallel,
+		MaxIdleConnsPerHost:    settings.Parallel,
+		IdleConnTimeout:        time.Minute,
+		MaxResponseHeaderBytes: headers,
+	}
+
+	return client
+}
+
+// Close ends the connections that are open.
+func (c *Client) Close() { c.transport.CloseIdleConnections() }
+
+// Asked is the number of requests that were sent.
+func (c *Client) Asked() int {
+	c.lock.Lock()
+	defer c.lock.Unlock()
+
+	return c.asked
+}
+
+// Get asks for one address and does not follow a redirect. The error only says that the run was stopped.
+func (c *Client) Get(ctx context.Context, to *address.Address) (*Answer, error) {
+	for try := 1; ; try++ {
+		if reason := c.reason(to.Host()); reason != "" {
+			return failed(GaveUp, reason), nil
+		}
+
+		if err := c.pace.wait(ctx); err != nil {
+			return nil, err
+		}
+
+		answer := c.once(ctx, to)
+		if err := context.Cause(ctx); err != nil {
+			return nil, fmt.Errorf("stopped: %w", err)
+		}
+
+		wait, again := c.consider(to.Host(), answer, try)
+		if !again {
+			return answer, nil
+		}
+
+		if err := sleep(ctx, wait); err != nil {
+			return nil, err
+		}
+	}
+}
+
+func failed(kind Kind, text string) *Answer { return &Answer{Failure: &Failure{kind, text}} }
+
+// consider decides whether to ask again, and after how long. A wait that a server asks for holds up the whole run,
+// because the old and the new site are often one machine.
+func (c *Client) consider(name string, answer *Answer, try int) (wait time.Duration, again bool) {
+	if answer.Failure != nil {
+		return c.failure(name, answer.Failure, try)
+	}
+
+	switch {
+	case answer.Status == http.StatusTooManyRequests,
+		answer.Status == http.StatusServiceUnavailable && answer.Header.Get("Retry-After") != "":
+		return 0, c.limited(name, answer, try)
+	case answer.Status == http.StatusInternalServerError:
+		return c.settings.Patience / short, try == 1
+	case slices.Contains([]int{http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout}, answer.Status):
+		c.pace.trouble()
+
+		if try == 1 {
+			return c.settings.Patience, true
+		}
+
+		c.strike(name, "it answers "+strconv.Itoa(answer.Status))
+
+		return 0, false
+	case answer.Status == http.StatusForbidden, answer.Status == http.StatusUnauthorized:
+		c.refuse(name, answer.Status)
+
+		return 0, false
+	default:
+		c.pace.fine()
+		c.forgive(name)
+
+		return 0, false
+	}
+}
+
+func (c *Client) failure(name string, failure *Failure, try int) (wait time.Duration, again bool) {
+	if failure.Kind != Silent {
+		return 0, false
+	}
+
+	c.pace.trouble()
+
+	if try < networkTry {
+		return time.Duration(try) * c.settings.Patience / short, true
+	}
+
+	c.strike(name, failure.Text)
+
+	return 0, false
+}
+
+// limited lets the run rest as long as the server asks for. When that is too long the host is not asked again.
+func (c *Client) limited(name string, answer *Answer, try int) (again bool) {
+	c.pace.trouble()
+
+	said, given := retryAfter(answer.Header, time.Now())
+
+	wait := max(said, time.Second)
+	if !given {
+		wait = c.settings.Patience << (try - 1)
+	}
+
+	status := strconv.Itoa(answer.Status)
+
+	if wait > c.settings.MaxWait {
+		text := "it answers " + status + " and asks to wait " + plain.Duration(wait) + ", --max-wait is " +
+			plain.Duration(c.settings.MaxWait)
+		c.giveUp(name, text)
+
+		*answer = *failed(Limited, text)
+
+		return false
+	}
+
+	c.pace.rest(time.Now().Add(wait))
+
+	if try < tries {
+		return true
+	}
+
+	text := "it answers " + status + " after " + strconv.Itoa(tries) + " tries"
+	c.giveUp(name, text)
+
+	*answer = *failed(Limited, text)
+
+	return false
+}
+
+// retryAfter reads the header, which holds a number of seconds or a date.
+func retryAfter(header http.Header, now time.Time) (wait time.Duration, given bool) {
+	const longest = 10 * 365 * 24 * 3600
+
+	text := strings.TrimSpace(header.Get("Retry-After"))
+
+	if text != "" && strings.Trim(text, "0123456789") == "" {
+		seconds, err := strconv.ParseInt(text, 10, 64)
+		if err != nil {
+			seconds = longest
+		}
+
+		return time.Duration(min(seconds, longest)) * time.Second, true
+	}
+
+	moment, err := http.ParseTime(text)
+	if err != nil {
+		return 0, false
+	}
+
+	if theirs, err := http.ParseTime(header.Get("Date")); err == nil {
+		now = theirs
+	}
+
+	return min(moment.Sub(now), longest*time.Second), true
+}
+
+func (c *Client) state(name string) *host {
+	state, known := c.hosts[name]
+	if !known {
+		state = &host{}
+		c.hosts[name] = state
+	}
+
+	return state
+}
+
+func (c *Client) reason(name string) string {
+	c.lock.Lock()
+	defer c.lock.Unlock()
+
+	return c.state(name).gaveUp
+}
+
+func (c *Client) giveUp(name, reason string) {
+	c.lock.Lock()
+	defer c.lock.Unlock()
+
+	c.state(name).gaveUp = "not asked any more: " + reason
+}
+
+func (c *Client) strike(name, reason string) {
+	c.lock.Lock()
+	defer c.lock.Unlock()
+
+	state := c.state(name)
+	state.silent++
+
+	if state.silent >= strikes {
+		state.gaveUp = "not asked any more after " + strconv.Itoa(strikes) + " addresses in a row: " + reason
+	}
+}
+
+func (c *Client) refuse(name string, status int) {
+	c.lock.Lock()
+	defer c.lock.Unlock()
+
+	state := c.state(name)
+	state.refused++
+
+	if state.refused >= refusals {
+		state.gaveUp = "not asked any more after it refused " + strconv.Itoa(refusals) + " addresses in a row with " +
+			strconv.Itoa(status)
+	}
+}
+
+func (c *Client) forgive(name string) {
+	c.lock.Lock()
+	defer c.lock.Unlock()
+
+	state := c.state(name)
+	state.silent, state.refused = 0, 0
+}
+
+func (c *Client) once(ctx context.Context, to *address.Address) *Answer {
+	ctx, cancel := context.WithTimeout(ctx, c.settings.Timeout)
+	defer cancel()
+
+	c.lock.Lock()
+	c.asked++
+	c.lock.Unlock()
+
+	begin := time.Now()
+	answer := c.exchange(ctx, to)
+
+	if c.settings.Log != nil {
+		result := strconv.Itoa(answer.Status)
+		if answer.Failure != nil {
+			result = answer.Failure.Text
+		}
+
+		c.settings.Log(begin, to, result)
+	}
+
+	return answer
+}
+
+func (c *Client) exchange(ctx context.Context, to *address.Address) *Answer {
+	target, err := to.URL()
+	if err != nil {
+		return failed(Silent, err.Error())
+	}
+
+	request := (&http.Request{
+		Method: http.MethodGet, URL: target, Host: to.Authority(), Header: http.Header{},
+		Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
+	}).WithContext(ctx)
+	request.Header.Set("User-Agent", c.settings.Agent)
+	request.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+
+	response, err := c.transport.RoundTrip(request)
+	if err != nil {
+		return c.explain(err)
+	}
+
+	answer := &Answer{Status: response.StatusCode, Header: response.Header}
+	answer.Body, answer.Cut, err = read(response)
+	if err != nil {
+		return c.explain(err)
+	}
+
+	return answer
+}
+
+// read takes the page when there is one. Of everything else it takes only as much as keeps the connection usable.
+func read(response *http.Response) (body []byte, cut bool, err error) {
+	if response.StatusCode != http.StatusOK || !IsPage(response.Header) {
+		_, copied := io.CopyN(io.Discard, response.Body, leftover)
+		if copied != nil && !errors.Is(copied, io.EOF) && response.StatusCode == http.StatusOK {
+			err = copied
+		}
+	} else {
+		body, err = io.ReadAll(io.LimitReader(response.Body, Longest+1))
+	}
+
+	if closed := response.Body.Close(); err == nil && closed != nil {
+		err = closed
+	}
+
+	if err != nil {
+		return nil, false, fmt.Errorf("read: %w", err)
+	}
+
+	return body[:min(len(body), Longest)], len(body) > Longest, nil
+}
+
+// IsPage tells whether the headers announce a web page. An answer without a type counts as one, because a browser looks inside.
+func IsPage(header http.Header) bool {
+	kind, _, _ := strings.Cut(strings.ToLower(header.Get("Content-Type")), ";")
+
+	return slices.Contains([]string{"", "text/html", "application/xhtml+xml"}, strings.TrimSpace(kind))
+}
+
+// explain turns an error of the network into words. The errors of Go can hold the whole address, so only the cause is used.
+func (c *Client) explain(err error) *Answer {
+	if answer := explainRefusal(err); answer != nil {
+		return answer
+	}
+
+	if timeout, ok := errors.AsType[net.Error](err); ok && timeout.Timeout() || errors.Is(err, context.DeadlineExceeded) {
+		return failed(Silent, "no answer within "+plain.Duration(c.settings.Timeout))
+	}
+
+	if refused, ok := errors.AsType[*net.OpError](err); ok {
+		return failed(Silent, "no connection: "+refused.Err.Error())
+	}
+
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return failed(Silent, "the connection broke before the end of the answer")
+	}
+
+	return failed(Silent, "the answer cannot be read as HTTP")
+}
+
+// explainRefusal knows the errors of before the request was sent.
+func explainRefusal(err error) *Answer {
+	if private, ok := errors.AsType[*PrivateError](err); ok {
+		return failed(Private, private.Error())
+	}
+
+	if errors.Is(err, errRule) {
+		return failed(NoRule, err.Error())
+	}
+
+	if certificate, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
+		return failed(Certificate, "the certificate is refused: "+strings.TrimPrefix(certificate.Err.Error(), "x509: "))
+	}
+
+	if lookup, ok := errors.AsType[*net.DNSError](err); ok {
+		if lookup.IsNotFound {
+			return failed(NoHost, "there is no host with this name")
+		}
+
+		return failed(Silent, "the name of the host cannot be looked up")
+	}
+
+	return nil
+}

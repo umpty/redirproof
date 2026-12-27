@@ -1,0 +1,245 @@
+// Package look follows an old address hop by hop and says what is wrong with the way.
+package look
+
+import (
+	"context"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/umpty/redirproof/internal/address"
+	"github.com/umpty/redirproof/internal/ask"
+)
+
+// farthest is how many redirects are followed. Search engines stop there too.
+const farthest = 10
+
+// Asker sends one request.
+type Asker interface {
+	Get(ctx context.Context, to *address.Address) (*ask.Answer, error)
+}
+
+// Fact is what is kept of an answer.
+type Fact struct {
+	Failure *ask.Failure
+	// Next is where a redirect leads.
+	Next *address.Address
+	// Broken says why the target of a redirect cannot be used.
+	Broken string
+	Status int
+}
+
+// Redirects tells whether a browser goes on from here.
+func (f *Fact) Redirects() bool { return f.Next != nil || f.Broken != "" }
+
+// Hop is one step on the way.
+type Hop struct {
+	From   address.Address
+	To     address.Address
+	Status int
+}
+
+// End says why the way stops.
+type End int
+
+const (
+	// Arrived is an answer that is no redirect.
+	Arrived End = iota
+	// Outside is a redirect to a host that the map does not have.
+	Outside
+	// Loop is a redirect to where it has been.
+	Loop
+	// TooFar is more redirects than anybody follows.
+	TooFar
+	// Broken is a redirect that leads to nothing.
+	Broken
+	// Failed is a request without an answer.
+	Failed
+)
+
+// Way is what happened to one address.
+type Way struct {
+	// Last is the answer of Place, except when the way stops at a redirect.
+	Last  *Fact
+	Hops  []Hop
+	Place address.Address
+	End   End
+}
+
+type entry struct {
+	done chan struct{}
+	fact *Fact
+	err  error
+}
+
+// Follower follows redirects, and asks for each address only once.
+type Follower struct {
+	asker  Asker
+	inside map[string]bool
+	seen   map[string]*entry
+	lock   sync.Mutex
+}
+
+// NewFollower makes a follower that stays on the hosts of the given addresses, with and without www, and on the extra ones.
+func NewFollower(known []address.Address, extra []string) *Follower {
+	follower := &Follower{inside: map[string]bool{}, seen: map[string]*entry{}}
+
+	for index := range known {
+		host := known[index].Host()
+		follower.inside[host] = true
+		follower.inside[sibling(host)] = true
+	}
+
+	for _, host := range extra {
+		follower.inside[host] = true
+	}
+
+	return follower
+}
+
+func sibling(host string) string {
+	if bare, found := strings.CutPrefix(host, "www."); found {
+		return bare
+	}
+
+	return "www." + host
+}
+
+// Use says who sends the requests.
+func (f *Follower) Use(asker Asker) { f.asker = asker }
+
+// Inside tells whether a host may be asked.
+func (f *Follower) Inside(host string) bool { return f.inside[host] }
+
+// Follow goes from the address to where the redirects end. The error only says that the run was stopped.
+func (f *Follower) Follow(ctx context.Context, from *address.Address) (*Way, error) {
+	way := &Way{Place: *from}
+	been := map[string]bool{from.Key(): true}
+
+	for {
+		fact, err := f.Look(ctx, &way.Place)
+		if err != nil {
+			return nil, err
+		}
+
+		way.Last = fact
+
+		switch {
+		case fact.Failure != nil:
+			way.End = Failed
+
+			return way, nil
+		case fact.Broken != "":
+			way.End = Broken
+
+			return way, nil
+		case fact.Next == nil:
+			return way, nil
+		}
+
+		next := *fact.Next
+		way.Hops = append(way.Hops, Hop{From: way.Place, To: next, Status: fact.Status})
+		way.Place = next
+
+		if end, stops := f.stop(way, been); stops {
+			way.End = end
+
+			return way, nil
+		}
+
+		been[next.Key()] = true
+	}
+}
+
+func (f *Follower) stop(way *Way, been map[string]bool) (End, bool) {
+	switch {
+	case been[way.Place.Key()]:
+		return Loop, true
+	case !f.Inside(way.Place.Host()):
+		return Outside, true
+	case len(way.Hops) >= farthest:
+		return TooFar, true
+	default:
+		return Arrived, false
+	}
+}
+
+// Look asks for one address, unless somebody did already.
+func (f *Follower) Look(ctx context.Context, at *address.Address) (*Fact, error) {
+	key := at.Written()
+
+	f.lock.Lock()
+	found, known := f.seen[key]
+
+	if !known {
+		found = &entry{done: make(chan struct{})}
+		f.seen[key] = found
+	}
+	f.lock.Unlock()
+
+	if known {
+		<-found.done
+
+		return found.fact, found.err
+	}
+
+	defer close(found.done)
+
+	var answer *ask.Answer
+
+	if answer, found.err = f.asker.Get(ctx, at); found.err == nil {
+		found.fact = learn(at, answer)
+	}
+
+	return found.fact, found.err
+}
+
+func learn(at *address.Address, answer *ask.Answer) *Fact {
+	fact := &Fact{Failure: answer.Failure, Status: answer.Status}
+	if fact.Failure != nil {
+		return fact
+	}
+
+	if isRedirect(answer.Status) {
+		fact.follow(at, answer.Header)
+	}
+
+	return fact
+}
+
+func isRedirect(status int) bool {
+	return slices.Contains([]int{
+		http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect,
+		http.StatusPermanentRedirect,
+	}, status)
+}
+
+// IsPermanent tells whether a redirect is one that search engines take for a move.
+func IsPermanent(status int) bool {
+	return status == http.StatusMovedPermanently || status == http.StatusPermanentRedirect
+}
+
+func (f *Fact) follow(at *address.Address, header http.Header) {
+	targets := slices.Compact(slices.Clone(header.Values("Location")))
+
+	switch {
+	case len(targets) == 0 || strings.TrimSpace(targets[0]) == "":
+		f.Broken = "redirects without saying where to"
+
+		return
+	case len(targets) > 1:
+		f.Broken = "redirects to more than one address at once"
+
+		return
+	}
+
+	next, err := at.Resolve(targets[0])
+	if err != nil {
+		f.Broken = "redirects to an address that " + err.Error()
+
+		return
+	}
+
+	f.Next = &next
+}

@@ -18,9 +18,11 @@ import (
 )
 
 const (
-	oldHost = "old.example.com"
-	newHost = "new.example.com"
-	checks  = "check"
+	oldHost  = "old.example.com"
+	newHost  = "new.example.com"
+	checks   = "check"
+	parallel = "--parallel"
+	trust    = "--ca"
 )
 
 // moved is a site that was moved well: /x on the old host leads to /new/x on the new one.
@@ -60,7 +62,7 @@ func (c *visit) run(ctx context.Context, t *testing.T) run {
 
 	arguments := append([]string{checks, "-", "--rate", "1000", "--old", "http://" + oldHost, "--new", "https://" + newHost}, c.arguments...)
 	if c.site != nil {
-		arguments = append(arguments, "--ca", c.site.CA)
+		arguments = append(arguments, trust, c.site.CA)
 		arguments = append(arguments, c.site.Connect(oldHost)...)
 		arguments = append(arguments, c.site.Connect(newHost)...)
 	}
@@ -116,8 +118,8 @@ func TestSaysThatAllIsRight(t *testing.T) {
 		}
 	}
 
-	if count := len(site.Requests()); count != 6 {
-		t.Errorf("%d requests, want 4 and one for a page that does not exist before and after", count)
+	if count := len(site.Requests()); count != 9 {
+		t.Errorf("%d requests, want 4, one for a page that does not exist before and after, and 3 for two files with rules for robots", count)
 	}
 }
 
@@ -270,7 +272,7 @@ func TestReportsWhatWasDoneWhenStopped(t *testing.T) {
 
 		moved(writer, request)
 	}, oldHost, newHost)
-	one := &visit{site: site, table: "/a,/new/a\n/b,/new/b\n/c,/new/c\n", arguments: []string{"--parallel", "1"}}
+	one := &visit{site: site, table: "/a,/new/a\n/b,/new/b\n/c,/new/c\n", arguments: []string{parallel, "1"}}
 
 	has(t, one.run(ctx, t), report.Unsettled, "ok                1\n", "not reached       2\n", "2 of 3 addresses could not be judged\n")
 }
@@ -291,8 +293,8 @@ func TestRefusesWhatItCannotUse(t *testing.T) {
 	}{
 		{[]string{filepath.Join(directory, "missing.csv")}, "missing.csv"},
 		{[]string{"-", "--connect", "odl.example.com=127.0.0.1"}, "odl.example.com is not in the map"},
-		{[]string{"-", "--ca", noCertificate}, "holds no certificate"},
-		{[]string{"-", "--ca", filepath.Join(directory, "missing.pem")}, "missing.pem"},
+		{[]string{"-", trust, noCertificate}, "holds no certificate"},
+		{[]string{"-", trust, filepath.Join(directory, "missing.pem")}, "missing.pem"},
 	} {
 		input, err := command.Parse(append([]string{checks}, test.arguments...))
 		if err != nil {

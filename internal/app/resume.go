@@ -3,7 +3,6 @@ package app
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -23,7 +22,7 @@ func remember(input *command.Input, settings *ask.Settings, version string, foll
 
 	book, err := journal.Open(input.Resume, version, fingerprint(settings), time.Now(), follower.Recall)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInput, err)
+		return nil, unusable(input.Resume, err)
 	}
 
 	follower.Keep(book.Keep)

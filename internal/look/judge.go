@@ -44,6 +44,8 @@ const (
 	Empty Kind = "empty"
 	// Depends is a redirect that says that others may be sent elsewhere.
 	Depends Kind = "depends"
+	// RobotsKind is an address on the way that robots.txt closes for search engines.
+	RobotsKind Kind = "robots"
 	// Lost is a known address that the map does not have.
 	Lost Kind = "lost"
 	// Spelling is a known address that the map has in another spelling, and that nobody looked at.
@@ -56,7 +58,7 @@ const (
 
 // Kinds are all kinds, the most serious first.
 func Kinds() []Kind {
-	return []Kind{LoopKind, Dead, Wrong, Unmoved, Slash, Chain, Temporary, Refresh, Canonical, NoIndex, Lost, Unanswered, SoftError, SamePage, Empty, Depends, Spelling, Unread}
+	return []Kind{LoopKind, Dead, Wrong, Unmoved, Slash, Chain, Temporary, Refresh, Canonical, NoIndex, RobotsKind, Lost, Unanswered, SoftError, SamePage, Empty, Depends, Spelling, Unread}
 }
 
 // Certain tells whether a finding of this kind is a fault. The other kinds only say that nobody can be sure.
@@ -66,7 +68,7 @@ func (k Kind) Certain() bool {
 
 // Allowable are the kinds that the user can decide to let through.
 func Allowable() []Kind {
-	return []Kind{Slash, Temporary, Refresh, Canonical, NoIndex, SoftError, SamePage, Empty, Depends, Spelling, Unread}
+	return []Kind{Slash, Temporary, Refresh, Canonical, NoIndex, RobotsKind, SoftError, SamePage, Empty, Depends, Spelling, Unread}
 }
 
 // Finding is one thing that is not right.

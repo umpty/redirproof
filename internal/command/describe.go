@@ -122,6 +122,7 @@ func notes(name Name) string {
 		"  slash       ends at the right address but for the slash at its end\n" +
 		"  chain       takes more redirects than allowed\n" +
 		"  temporary   has a 302, 303 or 307 on its way\n" +
+		"  robots      passes an address that robots.txt closes for Googlebot\n" +
 		"  lost        is known from a file of --known, and not in the map\n" +
 		"  refresh     ends at a page that sends its visitors on\n" +
 		"  canonical   ends at a page that calls another address the original\n" +

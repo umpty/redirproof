@@ -52,11 +52,12 @@ An address is right when one permanent redirect leads to the new address, and th
 
 - error pages, robot checks and closed sites that answer 200. It asks for an address that does not exist in each part of the new site, to know what that looks like
 - one page under many addresses, such as the start page for everything
+- addresses that `robots.txt` closes: a search engine that may not ask for an old address never finds out that it moved
 - `noindex`, a canonical address that points elsewhere, and a page that sends its visitors on
 
 JavaScript is never run. A page that is empty without it is reported, and a page that sends its visitors on with it is not noticed.
 
-`redirproof help check` lists every kind of finding and every option. A server for tests usually keeps search engines out: `--allow noindex` lets that through and counts it.
+`redirproof help check` lists every kind of finding and every option. A server for tests usually keeps search engines out: `--allow noindex --allow robots` lets that through and counts it.
 
 Before the move, with the real names on a server that is not public yet:
 
@@ -96,7 +97,7 @@ The exit code is 0 when every address was looked at and is right, 1 when somethi
 
 `--json` prints an object on each line: `address` for every look, `known` for an address that the map forgets, `note` for what was left out or read in another way, and `summary` at the end, with `result` as `ok`, `faulty` or `unsettled`. `--csv` prints a table for a spreadsheet, and the notes on standard error. [docs/output.md](docs/output.md) names every field.
 
-A large map takes a while: 20,000 addresses at five requests a second take a little over two hours. With `--resume run.state` the answers are kept in that file until everything was seen, so the same command goes on after an interruption. Answers older than a day are asked for again.
+A large map takes a while: 20,000 addresses at five requests a second take about two hours and twenty minutes. With `--resume run.state` the answers are kept in that file until everything was seen, so the same command goes on after an interruption. Answers older than a day are asked for again.
 
 ### What it does to a server
 

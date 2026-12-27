@@ -73,7 +73,7 @@ func (j *Journal) read(want *heading, now time.Time, recall func(string, *look.F
 		return j.write(want)
 	}
 
-	if err := j.belongs(first, want); err != nil {
+	if err := belongs(first, want); err != nil {
 		return err
 	}
 
@@ -97,14 +97,14 @@ func (j *Journal) read(want *heading, now time.Time, recall func(string, *look.F
 	}
 }
 
-func (j *Journal) belongs(first []byte, want *heading) error {
+func belongs(first []byte, want *heading) error {
 	var found heading
 	if !bytes.HasSuffix(first, []byte("\n")) || json.Unmarshal(first, &found) != nil || found.Program == "" {
-		return fmt.Errorf("%s %w", j.name, errStrange)
+		return fmt.Errorf("%w", errStrange)
 	}
 
 	if found != *want {
-		return fmt.Errorf("%s %w", j.name, errOther)
+		return fmt.Errorf("%w", errOther)
 	}
 
 	return nil
@@ -114,7 +114,7 @@ func (j *Journal) belongs(first []byte, want *heading) error {
 func (j *Journal) take(line []byte, now time.Time, recall func(string, *look.Fact)) error {
 	var one entry
 	if json.Unmarshal(line, &one) != nil || one.Fact == nil || one.Key == "" {
-		return fmt.Errorf("%s %w", j.name, errBroken)
+		return fmt.Errorf("%w", errBroken)
 	}
 
 	if age := now.Sub(one.Moment); age < 0 || age > fresh {

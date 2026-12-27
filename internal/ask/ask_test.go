@@ -149,6 +149,23 @@ func TestWaitsAsLongAsTheServerAsks(t *testing.T) {
 	}
 }
 
+func TestWaitsBeforeItFollowsARedirect(t *testing.T) {
+	t.Parallel()
+
+	site := fake.Start(t, func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Retry-After", "1")
+		fake.Redirect(writer, http.StatusMovedPermanently, "/b")
+	}, name)
+	client := open(t, settings(t, site))
+
+	get(t, client, "http://"+name+"/a")
+	get(t, client, "http://"+name+"/b")
+
+	if requests := site.Requests(); len(requests) != 2 || requests[1].Moment.Sub(requests[0].Moment) < time.Second {
+		t.Errorf("%d requests, want the second one after at least a second", len(requests))
+	}
+}
+
 func TestLeavesAHostAloneThatAsksForTooMuch(t *testing.T) {
 	t.Parallel()
 

@@ -39,11 +39,11 @@ type Site struct {
 }
 
 // Start starts a server whose certificate holds the names.
-func Start(t *testing.T, handler http.HandlerFunc, names ...string) *Site {
-	t.Helper()
+func Start(tb testing.TB, handler http.HandlerFunc, names ...string) *Site {
+	tb.Helper()
 
-	site := &Site{CA: filepath.Join(t.TempDir(), "ca.pem")}
-	certificate := site.certify(t, names)
+	site := &Site{CA: filepath.Join(tb.TempDir(), "ca.pem")}
+	certificate := site.certify(tb, names)
 
 	listen := func(scheme string) *httptest.Server {
 		return httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -60,7 +60,7 @@ func Start(t *testing.T, handler http.HandlerFunc, names ...string) *Site {
 	site.secure.TLS = &tls.Config{Certificates: []tls.Certificate{*certificate}, MinVersion: tls.VersionTLS12}
 	site.secure.StartTLS()
 
-	t.Cleanup(func() {
+	tb.Cleanup(func() {
 		site.plain.Close()
 		site.secure.Close()
 	})
@@ -68,12 +68,12 @@ func Start(t *testing.T, handler http.HandlerFunc, names ...string) *Site {
 	return site
 }
 
-func (s *Site) certify(t *testing.T, names []string) *tls.Certificate {
-	t.Helper()
+func (s *Site) certify(tb testing.TB, names []string) *tls.Certificate {
+	tb.Helper()
 
 	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		t.Fatalf("make a key: %v", err)
+		tb.Fatalf("make a key: %v", err)
 	}
 
 	template := &x509.Certificate{
@@ -84,14 +84,14 @@ func (s *Site) certify(t *testing.T, names []string) *tls.Certificate {
 
 	signed, err := x509.CreateCertificate(rand.Reader, template, template, &private.PublicKey, private)
 	if err != nil {
-		t.Fatalf("make a certificate: %v", err)
+		tb.Fatalf("make a certificate: %v", err)
 	}
 
 	const ownerOnly = 0o600
 
 	text := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: signed})
 	if err := os.WriteFile(s.CA, text, ownerOnly); err != nil {
-		t.Fatalf("write the certificate: %v", err)
+		tb.Fatalf("write the certificate: %v", err)
 	}
 
 	return &tls.Certificate{Certificate: [][]byte{signed}, PrivateKey: private}

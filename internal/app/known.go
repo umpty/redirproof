@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"os"
 	"regexp"
 	"slices"
@@ -32,7 +31,7 @@ func readKnown(input *command.Input, table *sheet.Sheet) (*known.Finder, error) 
 	for _, name := range input.Known {
 		file, err := os.Open(name) //nolint:gosec // the user names this file
 		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrInput, err)
+			return nil, unusable(name, err)
 		}
 
 		err = finder.Read(name, file)
@@ -41,7 +40,7 @@ func readKnown(input *command.Input, table *sheet.Sheet) (*known.Finder, error) 
 		}
 
 		if err != nil {
-			return nil, fmt.Errorf("%w: %s %w", ErrInput, name, err)
+			return nil, unusable(name, err)
 		}
 	}
 

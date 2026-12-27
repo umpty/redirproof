@@ -30,7 +30,7 @@ The tools that were used ran in a container against one server of our own with 1
 
 ## What makes this one worth using
 
-1. It says that all is right only when it is. It reads the page at the end: error pages with status 200, robot checks, `noindex`, a canonical address elsewhere, a refresh to elsewhere, one page under many addresses. What it could not judge, or did not look at, is named and gives an exit code of its own.
+1. It says that all is right only when it is. It reads the page at the end: error pages with status 200, robot checks, `noindex`, `robots.txt`, a canonical address elsewhere, a refresh to elsewhere, one page under many addresses. What it could not judge, or did not look at, is named and gives an exit code of its own.
 2. It is polite without being told to: five requests a second for the whole run, no bursts, and a server that asks to wait is not asked again before that.
 3. It tests a server that is not public yet under its real names, so that rules by host name, certificates and the way from http to https are tested as they will be.
 

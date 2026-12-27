@@ -25,6 +25,8 @@ const nowhere = "redirproof-no-such-page-"
 type Survey struct {
 	missing map[string][]*page.Page
 	failed  map[string]string
+	robots  map[string]*page.Robots
+	silent  map[string]string
 	first   map[string]address.Address
 	left    map[string]int
 	follow  *Follower
@@ -36,7 +38,7 @@ type Survey struct {
 // NewSurvey plans one address that does not exist beside the new addresses in each part of each host.
 func NewSurvey(follower *Follower, rows []sheet.Row) *Survey {
 	survey := &Survey{
-		follow: follower, missing: map[string][]*page.Page{}, failed: map[string]string{}, first: map[string]address.Address{},
+		follow: follower, missing: map[string][]*page.Page{}, failed: map[string]string{}, robots: map[string]*page.Robots{}, silent: map[string]string{}, first: map[string]address.Address{},
 		left: map[string]int{},
 	}
 	seen := map[string]bool{}
@@ -106,7 +108,7 @@ func beside(at *address.Address) address.Address {
 }
 
 // Ask tries the addresses that do not exist.
-func (s *Survey) Ask(ctx context.Context, parallel int) { s.spread(ctx, s.probes, parallel) }
+func (s *Survey) Ask(ctx context.Context, parallel int) { spread(ctx, s.probes, parallel, s.try) }
 
 // AskAgain tries one more on each host, because a server can start to block while the run goes on.
 func (s *Survey) AskAgain(ctx context.Context, parallel int) {
@@ -116,10 +118,10 @@ func (s *Survey) AskAgain(ctx context.Context, parallel int) {
 		again = append(again, beside(&first))
 	}
 
-	s.spread(ctx, again, parallel)
+	spread(ctx, again, parallel, s.try)
 }
 
-func (s *Survey) spread(ctx context.Context, probes []address.Address, parallel int) {
+func spread(ctx context.Context, probes []address.Address, parallel int, each func(context.Context, *address.Address)) {
 	turns := make(chan address.Address)
 
 	var workers sync.WaitGroup
@@ -127,7 +129,7 @@ func (s *Survey) spread(ctx context.Context, probes []address.Address, parallel 
 	for range parallel {
 		workers.Go(func() {
 			for probe := range turns {
-				s.try(ctx, &probe)
+				each(ctx, &probe)
 			}
 		})
 	}
@@ -173,13 +175,15 @@ func (s *Survey) Notes() []string {
 	return said
 }
 
-// Compare looks for pages that are the same as an error page, or as each other.
+// Compare looks for pages that are the same as an error page, or as each other, and for addresses that robots.txt closes.
 func (s *Survey) Compare(results []Result, values address.Values) {
 	seen := []*Result{}
 	same := map[page.Sum]map[string]*address.Address{}
 
 	for index := range results {
 		result := &results[index]
+		s.closed(result, values)
+
 		if result.Way == nil || result.Way.End != Arrived || result.Way.Last.Page == nil || !result.Arrives() {
 			continue
 		}

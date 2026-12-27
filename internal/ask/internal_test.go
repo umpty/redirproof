@@ -56,8 +56,8 @@ func TestRestsWhenAskedTo(t *testing.T) {
 		}
 
 		time.Sleep(300 * time.Millisecond)
-		pace.rest(begin.Add(time.Minute))
-		pace.rest(begin.Add(time.Second))
+		pace.refused(begin.Add(time.Minute))
+		pace.refused(begin.Add(time.Second))
 
 		early := 0
 
@@ -93,6 +93,18 @@ func TestNeverGoesFasterThanAllowed(t *testing.T) {
 
 	if pace.interval != usual {
 		t.Errorf("interval after the trouble = %v, want %v", pace.interval, usual)
+	}
+
+	for range 4 {
+		pace.refused(time.Now().Add(time.Minute))
+	}
+
+	for range 10 * calm {
+		pace.fine()
+	}
+
+	if pace.interval != 2*usual {
+		t.Errorf("interval after a refusal = %v, want %v for good", pace.interval, 2*usual)
 	}
 }
 

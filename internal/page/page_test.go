@@ -162,6 +162,20 @@ func TestKnowsErrorPagesAndRobotChecks(t *testing.T) {
 	}
 }
 
+func TestLetsPageFourHundredAndFourBe(t *testing.T) {
+	t.Parallel()
+
+	at, err := address.Parse("https://www.example.com/news/page/404")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	source := &page.Source{At: &at, Body: []byte("<title>News, page 404</title>"), HTML: true, Header: http.Header{}}
+	if got := page.Read(source).Error; got != "" {
+		t.Errorf("error = %q, and that number is in the address", got)
+	}
+}
+
 func TestKnowsWhenThereIsNothingToSee(t *testing.T) {
 	t.Parallel()
 

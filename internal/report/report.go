@@ -101,7 +101,7 @@ func (r *Report) Text(to io.Writer) error {
 
 	if !r.Quiet {
 		for _, note := range r.Notes {
-			text.WriteString("note: " + note + "\n")
+			text.WriteString("note: " + plain.Text(note) + "\n")
 		}
 	}
 
@@ -109,7 +109,7 @@ func (r *Report) Text(to io.Writer) error {
 		text.WriteString(r.verdict() + "\n")
 	}
 
-	if _, err := io.WriteString(to, plain.Lines(text.String())); err != nil {
+	if _, err := io.WriteString(to, text.String()); err != nil {
 		return fmt.Errorf("write the report: %w", err)
 	}
 
@@ -158,7 +158,7 @@ func (r *Report) counts(text *strings.Builder) {
 		}
 
 		for _, result := range shown {
-			text.WriteString("  line " + fmt.Sprintf("%-6d", result.Row.Line) + r.explain(result) + "\n")
+			text.WriteString("  line " + fmt.Sprintf("%-6d", result.Row.Line) + plain.Text(r.explain(result)) + "\n")
 		}
 
 		if len(shown) < len(results) {
@@ -196,7 +196,7 @@ func (r *Report) known(text *strings.Builder, line func(string, int)) {
 				break
 			}
 
-			text.WriteString("  " + one.Address + " " + one.Text + "\n")
+			text.WriteString("  " + plain.Text(one.Address+" "+one.Text) + "\n")
 		}
 	}
 }

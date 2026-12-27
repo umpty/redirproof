@@ -89,6 +89,16 @@ func as(rows []sheet.Row) []look.Turn {
 	return turns
 }
 
+// known are all addresses of the rows.
+func known(rows []sheet.Row) []address.Address {
+	all := make([]address.Address, 0, 2*len(rows))
+	for index := range rows {
+		all = append(all, rows[index].Old, rows[index].Want.New)
+	}
+
+	return all
+}
+
 func judge(t *testing.T, asker look.Asker, from, target string, redirects int) (kinds, texts string) {
 	t.Helper()
 

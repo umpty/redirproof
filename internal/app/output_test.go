@@ -139,7 +139,7 @@ func TestGoesOnAfterAnInterruption(t *testing.T) {
 	}, oldHost, newHost)
 
 	name := filepath.Join(t.TempDir(), "run")
-	one := &visit{site: site, table: "/a,/new/a\n/b,/new/b\n", arguments: []string{"--parallel", "1", resume, name}}
+	one := &visit{site: site, table: "/a,/new/a\n/b,/new/b\n", arguments: []string{parallel, "1", resume, name}}
 	has(t, one.run(ctx, t), report.Unsettled, "not reached       1\n", "note: kept what was seen in "+name+", the same command goes on from there\n")
 
 	before := len(site.Requests())

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"runtime"
 	"slices"
@@ -99,6 +100,7 @@ func Check(ctx context.Context, input *command.Input, around *Surroundings) (rep
 
 	results := look.Walk(ctx, follower, turns, rules, input.Parallel, watch.step)
 
+	survey.AskRobots(ctx, results, input.Parallel)
 	survey.AskAgain(ctx, input.Parallel)
 	survey.Compare(results, values)
 
@@ -132,13 +134,22 @@ func write(found *report.Report, input *command.Input, around *Surroundings) err
 	}
 }
 
+// unusable names the file that stops the run. A name with a line break in it could pass for a line of the program.
+func unusable(name string, err error) error {
+	if about, ok := errors.AsType[*fs.PathError](err); ok {
+		err = about.Err
+	}
+
+	return fmt.Errorf("%w: %s: %w", ErrInput, plain.Text(name), err)
+}
+
 func readMap(input *command.Input, around *Surroundings) (*sheet.Sheet, error) {
 	from := around.Input
 
 	if input.Argument != stdin {
 		file, err := os.Open(input.Argument)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrInput, err)
+			return nil, unusable(input.Argument, err)
 		}
 
 		defer file.Close() //nolint:errcheck // it was only read
@@ -148,7 +159,7 @@ func readMap(input *command.Input, around *Surroundings) (*sheet.Sheet, error) {
 
 	table, err := sheet.Read(from, sheet.Sites{Old: input.Old, New: input.New})
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrInput, input.Argument, err)
+		return nil, unusable(input.Argument, err)
 	}
 
 	return table, nil
@@ -225,7 +236,7 @@ func settle(input *command.Input, around *Surroundings, values address.Values, f
 
 	pem, err := os.ReadFile(input.CA)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInput, err)
+		return nil, unusable(input.CA, err)
 	}
 
 	if settings.Roots, err = x509.SystemCertPool(); err != nil {
@@ -233,7 +244,7 @@ func settle(input *command.Input, around *Surroundings, values address.Values, f
 	}
 
 	if !settings.Roots.AppendCertsFromPEM(pem) {
-		return nil, fmt.Errorf("%w: %s %w", ErrInput, input.CA, errNoCertificate)
+		return nil, unusable(input.CA, errNoCertificate)
 	}
 
 	return settings, nil
@@ -242,29 +253,29 @@ func settle(input *command.Input, around *Surroundings, values address.Values, f
 func readLogins(name string, follower *look.Follower) (ask.Logins, error) {
 	file, err := os.Open(name) //nolint:gosec // the user names this file
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInput, err)
+		return nil, unusable(name, err)
 	}
 
 	defer file.Close() //nolint:errcheck // it was only read
 
 	about, err := file.Stat()
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInput, err)
+		return nil, unusable(name, err)
 	}
 
 	const others = 0o077
 	if runtime.GOOS != "windows" && about.Mode().IsRegular() && about.Mode().Perm()&others != 0 {
-		return nil, fmt.Errorf("%w: %s %w: chmod 600 %s", ErrInput, name, errReadable, plain.Quote(name))
+		return nil, unusable(name, fmt.Errorf("%w: chmod 600 %s", errReadable, plain.Quote(name)))
 	}
 
 	logins, sites, err := ask.ReadLogins(file)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrInput, name, err)
+		return nil, unusable(name, err)
 	}
 
 	for index := range sites {
 		if !follower.Inside(sites[index].Host()) {
-			return nil, fmt.Errorf("%w: %s: %s %w", ErrInput, name, sites[index].Host(), errUnknownSite)
+			return nil, unusable(name, fmt.Errorf("%s %w", sites[index].Host(), errUnknownSite))
 		}
 	}
 

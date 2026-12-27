@@ -162,7 +162,7 @@ func TestLeavesOtherFilesAlone(t *testing.T) {
 	for content, want := range map[string]string{
 		"old,new\n/a,/b\n": strange, "x": strange, "{}\n": strange,
 		`{"redirproof":"v0.9.0","settings":"abc"}` + "\n":           "belongs to a run with another version",
-		`{"redirproof":"v1.0.0","settings":"abd"}` + "\n":           "belongs to a run with another version",
+		`{"redirproof":"v1.0.0","settings":"other"}` + "\n":         "belongs to a run with another version",
 		`{"redirproof":"v1.0.0","settings":"abc"}` + "\nnonsense\n": "cannot be read",
 		`{"redirproof":"v1.0.0","settings":"abc"}` + "\n{}\n":       "cannot be read",
 	} {

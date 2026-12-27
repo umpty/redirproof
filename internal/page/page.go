@@ -362,11 +362,12 @@ func (r *reader) finish() {
 	whole := r.page.Title + "\n" + strings.Join(words, " ")
 
 	r.page.Text = sha256.Sum256([]byte(whole))
-	r.page.Shape = shape(whole, r.at)
+	own := ownWords(r.at)
+	r.page.Shape = shape(whole, own)
 	r.page.Empty = len(words) == 0 && !r.pictures
 
 	for _, line := range []string{r.page.Title, r.page.Headline} {
-		if r.page.Error == "" && saysMissing(line) {
+		if r.page.Error == "" && saysMissing(line, own) {
 			r.page.Error = line
 		}
 
@@ -377,14 +378,7 @@ func (r *reader) finish() {
 }
 
 // shape leaves out what an error page repeats or counts.
-func shape(text string, at *address.Address) Sum {
-	query, _ := at.Query()
-	own := map[string]bool{}
-
-	for _, word := range split(at.Path() + " " + query) {
-		own[word] = true
-	}
-
+func shape(text string, own map[string]bool) Sum {
 	var left strings.Builder
 
 	for _, word := range split(text) {
@@ -394,6 +388,17 @@ func shape(text string, at *address.Address) Sum {
 	}
 
 	return sha256.Sum256([]byte(left.String()))
+}
+
+func ownWords(at *address.Address) map[string]bool {
+	query, _ := at.Query()
+	own := map[string]bool{}
+
+	for _, word := range split(at.Path() + " " + query) {
+		own[word] = true
+	}
+
+	return own
 }
 
 func split(text string) []string {

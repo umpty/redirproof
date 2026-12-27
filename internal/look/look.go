@@ -30,6 +30,8 @@ type Fact struct {
 	Broken string `json:"broken,omitempty"`
 	// Page is what an answer with status 200 holds.
 	Page *page.Page `json:"page,omitempty"`
+	// Robots are the rules in a robots.txt.
+	Robots *page.Robots `json:"-"`
 	// Varies are the headers of a visitor that a redirect depends on, as it says itself.
 	Varies []string `json:"varies,omitempty"`
 	Status int      `json:"status"`
@@ -228,7 +230,7 @@ func (f *Follower) Look(ctx context.Context, at *address.Address, as *ask.Visito
 
 // lasts tells whether an answer is worth keeping for a later run.
 func lasts(key string, fact *Fact) bool {
-	return fact.Failure == nil && !hides(fact.Status) && fact.Status < http.StatusInternalServerError && !strings.Contains(key, nowhere)
+	return fact.Failure == nil && !hides(fact.Status) && fact.Status < http.StatusInternalServerError && !strings.Contains(key, nowhere) && !strings.HasSuffix(key, robotsPath)
 }
 
 func learn(at *address.Address, answer *ask.Answer) *Fact {
@@ -240,6 +242,10 @@ func learn(at *address.Address, answer *ask.Answer) *Fact {
 	if isRedirect(answer.Status) {
 		fact.follow(at, answer.Header)
 		fact.Varies = varies(answer.Header)
+	}
+
+	if answer.Status == http.StatusOK && at.Path() == robotsPath {
+		fact.Robots = readRobots(answer.Body)
 	}
 
 	if answer.Status == http.StatusOK {

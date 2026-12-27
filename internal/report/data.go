@@ -234,10 +234,10 @@ func (r *Report) Remarks(to io.Writer) error {
 	var text strings.Builder
 
 	for _, note := range r.Notes {
-		text.WriteString("note: " + note + "\n")
+		text.WriteString("note: " + plain.Text(note) + "\n")
 	}
 
-	if _, err := io.WriteString(to, plain.Lines(text.String()+r.verdict()+"\n")); err != nil {
+	if _, err := io.WriteString(to, text.String()+r.verdict()+"\n"); err != nil {
 		return fmt.Errorf("write the notes: %w", err)
 	}
 

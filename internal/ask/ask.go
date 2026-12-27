@@ -155,6 +155,8 @@ func (c *Client) Get(ctx context.Context, to *address.Address, as *Visitor) (*An
 			return nil, fmt.Errorf("stopped: %w", err)
 		}
 
+		c.obey(to.Host(), answer)
+
 		wait, again := c.consider(to.Host(), answer, try)
 		if !again {
 			return answer, nil
@@ -168,6 +170,26 @@ func (c *Client) Get(ctx context.Context, to *address.Address, as *Visitor) (*An
 
 func failed(kind Kind, text string) *Answer { return &Answer{Failure: &Failure{kind, text}} }
 
+// obey rests when an answer that is no refusal asks for it, such as a redirect that is not to be followed at once.
+func (c *Client) obey(name string, answer *Answer) {
+	wait, given := retryAfter(answer.Header, time.Now())
+	if !given || refuses(answer) {
+		return
+	}
+
+	if wait > c.settings.MaxWait {
+		c.giveUp(name, "it asks to wait "+plain.Duration(wait)+", --max-wait is "+plain.Duration(c.settings.MaxWait))
+
+		return
+	}
+
+	c.pace.rest(time.Now().Add(wait))
+}
+
+func refuses(answer *Answer) bool {
+	return answer.Status == http.StatusTooManyRequests || answer.Status == http.StatusServiceUnavailable && answer.Header.Get("Retry-After") != ""
+}
+
 // consider decides whether to ask again, and after how long. A wait that a server asks for holds up the whole run,
 // because the old and the new site are often one machine.
 func (c *Client) consider(name string, answer *Answer, try int) (wait time.Duration, again bool) {
@@ -176,8 +198,7 @@ func (c *Client) consider(name string, answer *Answer, try int) (wait time.Durat
 	}
 
 	switch {
-	case answer.Status == http.StatusTooManyRequests,
-		answer.Status == http.StatusServiceUnavailable && answer.Header.Get("Retry-After") != "":
+	case refuses(answer):
 		return 0, c.limited(name, answer, try)
 	case answer.Status == http.StatusInternalServerError:
 		return c.settings.Patience / short, try == 1
@@ -221,8 +242,6 @@ func (c *Client) failure(name string, failure *Failure, try int) (wait time.Dura
 
 // limited lets the run rest as long as the server asks for. When that is too long the host is not asked again.
 func (c *Client) limited(name string, answer *Answer, try int) (again bool) {
-	c.pace.trouble()
-
 	said, given := retryAfter(answer.Header, time.Now())
 
 	wait := max(said, time.Second)
@@ -242,7 +261,7 @@ func (c *Client) limited(name string, answer *Answer, try int) (again bool) {
 		return false
 	}
 
-	c.pace.rest(time.Now().Add(wait))
+	c.pace.refused(time.Now().Add(wait))
 
 	if try < tries {
 		return true
@@ -405,7 +424,7 @@ func (a *Answer) read(response *http.Response) error {
 		err    error
 	)
 
-	if a.Status == http.StatusOK && a.Page {
+	if a.Status == http.StatusOK && (a.Page || strings.HasSuffix(response.Request.URL.Path, "/robots.txt")) {
 		a.Body, err = io.ReadAll(io.LimitReader(response.Body, Longest+1))
 		length = int64(len(a.Body))
 		a.Cut = length > Longest
@@ -466,7 +485,12 @@ func explainRefusal(err error) *Answer {
 	}
 
 	if certificate, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
-		return failed(Certificate, "the certificate is refused: "+strings.TrimPrefix(certificate.Err.Error(), "x509: "))
+		text := "the certificate is refused: " + strings.TrimPrefix(certificate.Err.Error(), "x509: ")
+		if _, unknown := errors.AsType[x509.UnknownAuthorityError](err); unknown {
+			text += ", and --ca takes a certificate of your own"
+		}
+
+		return failed(Certificate, text)
 	}
 
 	if lookup, ok := errors.AsType[*net.DNSError](err); ok {

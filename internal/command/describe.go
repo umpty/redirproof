@@ -82,11 +82,11 @@ func Describe(name Name) string {
 	help.WriteString("\nOptions:\n")
 
 	for _, one := range belongs(name) {
-		fmt.Fprintf(&help, "  %-24s %s\n", one.spelled(), one.about)
+		fmt.Fprintf(&help, "  %-28s %s\n", one.spelled(), one.about)
 	}
 
-	fmt.Fprintf(&help, "  %-24s %s\n", "-h, --help", "print this help")
-	fmt.Fprintf(&help, "  %-24s %s\n", "    --version", "print the version")
+	fmt.Fprintf(&help, "  %-28s %s\n", "-h, --help", "print this help")
+	fmt.Fprintf(&help, "  %-28s %s\n", "    --version", "print the version")
 	help.WriteString("\n" + codes + "\n\nExample: " + example(name) + "\n")
 
 	return help.String()

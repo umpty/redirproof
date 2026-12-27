@@ -3,6 +3,7 @@ package ask_test
 import (
 	"compress/gzip"
 	"context"
+	"crypto/rand"
 	"crypto/x509"
 	"net"
 	"net/http"
@@ -335,24 +336,36 @@ func TestSaysWhenNobodyListens(t *testing.T) {
 func TestReadsOnlyTheBeginningOfAHugePage(t *testing.T) {
 	t.Parallel()
 
+	const most = 256
+
+	var sent atomic.Int32
+
 	site := fake.Start(t, func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", strings.TrimPrefix(request.URL.Path, "/"))
 		writer.Header().Set("Content-Encoding", "gzip")
 
+		noise := make([]byte, 1<<20)
+		_, _ = rand.Read(noise)
+
 		packed := gzip.NewWriter(writer)
 		defer packed.Close() //nolint:errcheck // the client leaves early
 
-		zeros := make([]byte, 1<<20)
-		for range 64 {
-			if _, err := packed.Write(zeros); err != nil {
+		for range most {
+			if _, err := packed.Write(noise); err != nil {
 				return
 			}
+
+			sent.Add(1)
 		}
 	}, name)
 	client := open(t, settings(t, site))
 
 	if answer := get(t, client, "http://"+name+"/text/html"); len(answer.Body) != ask.Longest || !answer.Cut {
 		t.Errorf("read %d bytes, cut = %t", len(answer.Body), answer.Cut)
+	}
+
+	if count := sent.Load(); count == most {
+		t.Error("the program took all of a page that is far too long")
 	}
 
 	if answer := get(t, client, "http://"+name+"/application/pdf"); len(answer.Body) != 0 || answer.Cut || answer.Status != http.StatusOK {

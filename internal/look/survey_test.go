@@ -72,6 +72,13 @@ func TestKnowsAnErrorPageThatSaysNothing(t *testing.T) {
 	}
 }
 
+func TestKnowsAnErrorPageThatNamesTheAddress(t *testing.T) {
+	t.Parallel()
+
+	kinds, _, _ := survey(t, wild("page <title>Shop {path}</title><h1>Hm, {path}</h1>Look around."), products+"1")
+	expectKinds(t, kinds, softError)
+}
+
 func TestKnowsAnErrorPageWithOtherTextEachTime(t *testing.T) {
 	t.Parallel()
 

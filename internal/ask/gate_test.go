@@ -189,7 +189,7 @@ func TestLeavesTheWholeMachineAlone(t *testing.T) {
 		}
 	}, name)
 	chosen := settings(t, site)
-	chosen.Rate = 2
+	chosen.Rate = 1
 
 	second, err := ask.ParseConnect("other.example.test=" + strings.Split(site.Connect(name)[1], "=")[1])
 	if err != nil {
@@ -251,7 +251,7 @@ func TestRestsFromTheHeadersOn(t *testing.T) {
 			return
 		}
 
-		writer.Header().Set("Retry-After", "1")
+		writer.Header().Set("Retry-After", "2")
 		writer.WriteHeader(http.StatusTooManyRequests)
 
 		// The body comes slowly.
@@ -263,18 +263,18 @@ func TestRestsFromTheHeadersOn(t *testing.T) {
 			select {
 			case <-request.Context().Done():
 				return
-			case <-time.After(50 * time.Millisecond):
+			case <-time.After(75 * time.Millisecond):
 			}
 		}
 	}, name)
 	chosen := settings(t, site)
-	chosen.Rate = 5
+	chosen.Rate = 1
 
-	all(t, open(t, chosen), name, name, name)
+	all(t, open(t, chosen), name, name)
 
 	requests := site.Requests()
-	if gap := requests[1].Moment.Sub(requests[0].Moment); gap < 900*time.Millisecond {
-		t.Errorf("the second request came after %v, want the rest of a second", gap)
+	if gap := requests[1].Moment.Sub(requests[0].Moment); gap < 1900*time.Millisecond {
+		t.Errorf("the second request came after %v, want the rest of two seconds", gap)
 	}
 }
 

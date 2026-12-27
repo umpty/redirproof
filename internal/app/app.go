@@ -89,7 +89,7 @@ func Check(ctx context.Context, input *command.Input, around *Surroundings) (rep
 
 	follower.Use(client)
 
-	book, err := remember(input, settings, around.Version, follower)
+	book, err := remember(input, settings, client, around.Version, follower)
 	if err != nil {
 		return report.Unsettled, err
 	}

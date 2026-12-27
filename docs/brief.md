@@ -63,7 +63,7 @@ One command installs and updates it, with the umpty installer or Homebrew. Nothi
 
 | Budget | Target | Measured by |
 |---|---|---|
-| Requests in any one second | never more than `--rate` | `TestSpacesRequests`, and a server that counts: 967 at `--rate 1000`, 20 at `--rate 20` |
+| Requests in any one second | never more than `--rate` | `TestSpacesRequests`, `TestCountsWhatTheLibrarySendsAgain`, and a server that counts: 967 at `--rate 1000`, 20 at `--rate 20` |
 | Own time per address, with a server in the same process | under 1 ms | `BenchmarkCheck`: 0.04 ms on an Apple M4 Max, median of 3 runs with 20,000 addresses |
 | Memory with 20,000 addresses | under 200 MB | The program itself with a server in a container: 132 MB |
 | Start, `--version` | under 50 ms | By hand, median of 9 runs: 10 ms |
@@ -87,6 +87,7 @@ It only sends GET, without cookies, so it changes nothing on a server that keeps
 ## Choices
 
 - **One pace for all hosts together.** The old and the new site are often one machine, and nothing in an address tells.
+- **The turn is taken on the open connection.** The HTTP library of Go sends a request again by itself when a connection was closed meanwhile, and connections can open late and all at once. So each request waits for its turn right before it leaves.
 - **Faults and doubts are apart.** Exit code 1 is for what is certainly wrong, 3 for what could not be judged. A doubt never ends in 0.
 - **A slash at the end counts.** Most servers send `/a` on to `/a/`, so a map that differs gives a chain for somebody.
 - **Only GET, and one name.** It calls itself redirproof. Calling itself Googlebot or Chrome is what `--also` is for, because some servers refuse a false Googlebot, and because a server may know who asks.

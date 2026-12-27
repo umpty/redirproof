@@ -56,7 +56,7 @@ note: looked at each address as the map has it, without cookies and without a la
 An address is right when one permanent redirect leads to the new address, and that answers 200 with a page that is really there. So it reads the page at the end too, and finds:
 
 - error pages, robot checks and closed sites that answer 200. It asks for an address that does not exist in each part of the new site, to know what that looks like
-- one page under many addresses, such as the start page for everything
+- one page under many addresses, such as the start page in place of what is gone
 - addresses that `robots.txt` closes: a search engine that may not ask for an old address never finds out that it moved
 - `noindex`, a canonical address that points elsewhere, and a page that sends its visitors on
 
@@ -96,7 +96,7 @@ redirproof check map.csv --also scheme --also www --also slash --also query --al
 redirproof check map.csv --known sitemap.xml --known access.log --ignore '*.css' --ignore '/assets/*'
 ```
 
-`--known` takes a sitemap, an access log in the usual format of Apache and nginx, or a list with one address on each line, also packed with gzip. What is not in the map is reported as `lost`, the most asked for first. Those addresses are not asked for. Of an access log only the path is used. Names, numbers, referrers and queries are dropped, and parts of a path that look like a mail address or a token are written as `***`.
+`--known` takes a sitemap, an access log in the usual format of Apache and nginx, or a list with one address on each line, also packed with gzip. What is not in the map is reported as `lost`, the most asked for first. Those addresses are not asked for. Of an access log only the path is used. Names, numbers, referrers and values in queries are dropped, and parts of a path that look like a mail address or a token are written as `***`.
 
 ### In a script
 
@@ -109,7 +109,7 @@ A large map takes a while: 20,000 addresses at five requests a second take about
 ### What it does to a server
 
 - Five requests a second for all hosts together, evenly spaced, unless `--rate` says otherwise.
-- A server that answers 429, or 503 with `Retry-After`, gets the rest it asks for. When that is longer than `--max-wait`, it is not asked again.
+- A server that answers 429, or 503 with `Retry-After`, gets the rest it asks for, under all its names. When that is longer than `--max-wait`, it is not asked again. A later run with the same `--resume` file keeps to it too.
 - Only GET, without cookies, and only to hosts in the map, with or without `www`, and those that `--host` names. Other redirects are reported and not followed.
 - An address inside a private network is not asked unless `--connect` names it.
 - It asks for `robots.txt` and for a few addresses with `redirproof-` and random letters in their name.

@@ -34,8 +34,18 @@ type heading struct {
 
 type entry struct {
 	Moment time.Time  `json:"moment"`
-	Fact   *look.Fact `json:"fact"`
-	Key    string     `json:"key"`
+	Fact   *look.Fact `json:"fact,omitempty"`
+	Key    string     `json:"key,omitempty"`
+	// Host wants to be left alone until the moment.
+	Host string `json:"host,omitempty"`
+}
+
+// Reader takes what an earlier run knew.
+type Reader struct {
+	// Recall takes an answer that is not too old.
+	Recall func(key string, fact *look.Fact)
+	// Rest takes the moment until which a host wants to be left alone.
+	Rest func(host string, until time.Time)
 }
 
 // Journal is an open file with answers.
@@ -48,9 +58,9 @@ type Journal struct {
 	known  int
 }
 
-// Open opens the file, or makes it. Every answer in it that is not too old is given to recall.
+// Open opens the file, or makes it, and gives what is in it to the reader.
 // Answers of another version, or that were made with other settings, are refused.
-func Open(name, version, settings string, now time.Time, recall func(key string, fact *look.Fact)) (*Journal, error) {
+func Open(name, version, settings string, now time.Time, to *Reader) (*Journal, error) {
 	file, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE, ownerOnly) //nolint:gosec // the user names this file
 	if err != nil {
 		return nil, fmt.Errorf("open: %w", err)
@@ -58,14 +68,14 @@ func Open(name, version, settings string, now time.Time, recall func(key string,
 
 	journal := &Journal{file: file, name: name}
 
-	if err := journal.read(&heading{version, settings}, now, recall); err != nil {
+	if err := journal.read(&heading{version, settings}, now, to); err != nil {
 		return nil, errors.Join(err, file.Close())
 	}
 
 	return journal, nil
 }
 
-func (j *Journal) read(want *heading, now time.Time, recall func(string, *look.Fact)) error {
+func (j *Journal) read(want *heading, now time.Time, to *Reader) error {
 	reader := bufio.NewReader(j.file)
 
 	first, err := reader.ReadBytes('\n')
@@ -98,7 +108,7 @@ func (j *Journal) read(want *heading, now time.Time, recall func(string, *look.F
 
 		whole += int64(len(line))
 
-		if err := j.take(line, now, recall); err != nil {
+		if err := j.take(line, now, to); err != nil {
 			return err
 		}
 	}
@@ -118,10 +128,16 @@ func belongs(first []byte, want *heading) error {
 }
 
 // take reads one answer, and passes over one that is too old.
-func (j *Journal) take(line []byte, now time.Time, recall func(string, *look.Fact)) error {
+func (j *Journal) take(line []byte, now time.Time, to *Reader) error {
 	var one entry
-	if json.Unmarshal(line, &one) != nil || one.Fact == nil || one.Key == "" {
-		return fmt.Errorf("%w", errBroken)
+	if json.Unmarshal(line, &one) != nil || one.Host == "" && (one.Fact == nil || one.Key == "") {
+		return errBroken
+	}
+
+	if one.Host != "" {
+		to.Rest(one.Host, one.Moment)
+
+		return nil
 	}
 
 	if age := now.Sub(one.Moment); age < 0 || age > fresh {
@@ -134,7 +150,7 @@ func (j *Journal) take(line []byte, now time.Time, recall func(string, *look.Fac
 
 	j.known++
 
-	recall(one.Key, one.Fact)
+	to.Recall(one.Key, one.Fact)
 
 	return nil
 }
@@ -167,11 +183,18 @@ func (j *Journal) write(line any) error {
 
 // Keep writes an answer down.
 func (j *Journal) Keep(key string, fact *look.Fact) {
+	j.add(&entry{Moment: time.Now().UTC(), Fact: fact, Key: key})
+}
+
+// Rest writes down until when a host wants to be left alone.
+func (j *Journal) Rest(host string, until time.Time) { j.add(&entry{Moment: until.UTC(), Host: host}) }
+
+func (j *Journal) add(line *entry) {
 	j.lock.Lock()
 	defer j.lock.Unlock()
 
 	if j.failed == nil {
-		j.failed = j.write(&entry{time.Now().UTC(), fact, key})
+		j.failed = j.write(line)
 	}
 }
 

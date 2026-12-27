@@ -83,7 +83,7 @@ func (s *Survey) closed(result *Result, values address.Values) {
 			shown = values.Show(place)
 		}
 
-		if reason, silent := s.silent[place.Origin()]; silent {
+		if reason, silent := s.silent[place.Origin()]; silent && result.Way.End != Failed {
 			result.about(Unanswered, shown, "may be closed for search engines: "+robotsPath+" gave no answer: "+reason)
 		}
 

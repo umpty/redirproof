@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/umpty/redirproof/internal/fake"
@@ -153,6 +154,74 @@ func TestGoesOnAfterAnInterruption(t *testing.T) {
 
 	if _, err := os.Stat(name); !os.IsNotExist(err) {
 		t.Errorf("the file is still there after a whole run: %v", err)
+	}
+}
+
+func TestAsksAgainForAPageThatWasBlocked(t *testing.T) {
+	t.Parallel()
+
+	var over atomic.Bool
+
+	site := fake.Start(t, func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/new/a" && !over.Load() {
+			fake.Page(writer, "<title>Just a moment...</title>", "x")
+
+			return
+		}
+
+		moved(writer, request)
+	}, oldHost, newHost)
+	one := &visit{site: site, table: tableA + "/blocked,/new/blocked\n", arguments: []string{resume, filepath.Join(t.TempDir(), "run")}}
+
+	has(t, one.run(t.Context(), t), report.Unsettled, "blocked           1\n", "note: kept what was seen in ")
+	over.Store(true)
+	has(t, one.run(t.Context(), t), report.Right, "of an earlier run")
+}
+
+func TestSaysThatAFileWasNotReadToItsEnd(t *testing.T) {
+	t.Parallel()
+
+	files := func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/new/a" {
+			moved(writer, request)
+
+			return
+		}
+
+		writer.Header().Set("Content-Type", "application/pdf")
+
+		if _, err := writer.Write(make([]byte, 100<<10)); err != nil {
+			t.Logf("write: %v", err)
+		}
+	}
+
+	has(t, check(t, files, tableA), report.Right, "note: read only the first 64 kB of 1 file that is no web page\n")
+}
+
+func TestKeepsToTheRestThatAnEarlierRunWasAskedFor(t *testing.T) {
+	t.Parallel()
+
+	site := fake.Start(t, func(writer http.ResponseWriter, request *http.Request) {
+		if request.Host == oldHost {
+			writer.Header().Set("Retry-After", "3600")
+			writer.WriteHeader(http.StatusTooManyRequests)
+
+			return
+		}
+
+		moved(writer, request)
+	}, oldHost, newHost)
+	one := &visit{site: site, table: tableA, arguments: []string{resume, filepath.Join(t.TempDir(), "run")}}
+
+	has(t, one.run(t.Context(), t), report.Unsettled, "asks to wait 1 h 0 min, --max-wait is 5 min 0 s")
+
+	before := len(site.Requests())
+	has(t, one.run(t.Context(), t), report.Unsettled, "it asked an earlier run to wait, which is not over for ")
+
+	for _, request := range site.Requests()[before:] {
+		if strings.Contains(request.URL, oldHost) {
+			t.Errorf("%s was asked for before the hour was over", request.URL)
+		}
 	}
 }
 

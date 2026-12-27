@@ -109,6 +109,7 @@ type Client struct {
 	hosts     map[string]*host
 	// closed are the machines that asked for a longer rest than the user allows, whatever name they are asked under.
 	closed   map[string]string
+	told     func(host string, until time.Time)
 	settings Settings
 	lock     sync.Mutex
 	asked    int
@@ -178,6 +179,8 @@ func (c *Client) obey(name, machine string, answer *Answer) {
 		return
 	}
 
+	c.passOn(name, wait)
+
 	if wait > c.settings.MaxWait {
 		c.leave(name, machine, "it asks to wait "+plain.Duration(wait)+", --max-wait is "+plain.Duration(c.settings.MaxWait))
 
@@ -185,6 +188,26 @@ func (c *Client) obey(name, machine string, answer *Answer) {
 	}
 
 	c.pace.rest(time.Now().Add(wait))
+}
+
+func (c *Client) passOn(name string, wait time.Duration) {
+	if c.told != nil {
+		c.told(name, time.Now().Add(wait))
+	}
+}
+
+// Tell names the function that hears until when a host wants to be left alone, so that a later run can keep to it.
+func (c *Client) Tell(told func(host string, until time.Time)) { c.told = told }
+
+// Rest keeps to what a host asked for in an earlier run.
+func (c *Client) Rest(name string, until time.Time) {
+	switch wait := time.Until(until); {
+	case wait <= 0:
+	case wait > c.settings.MaxWait:
+		c.leave(name, "", "it asked an earlier run to wait, which is not over for "+plain.Duration(wait))
+	default:
+		c.pace.rest(until)
+	}
 }
 
 func refuses(answer *Answer) bool {
@@ -251,6 +274,8 @@ func (c *Client) limited(name string, answer *Answer, try int) (again bool) {
 	}
 
 	status := strconv.Itoa(answer.Status)
+
+	c.passOn(name, wait)
 
 	if wait > c.settings.MaxWait {
 		text := "it answers " + status + " and asks to wait " + plain.Duration(wait) + ", --max-wait is " +

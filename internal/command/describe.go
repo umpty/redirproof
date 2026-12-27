@@ -128,12 +128,13 @@ func notes(name Name) string {
 		"  canonical   ends at a page that calls another address the original\n" +
 		"  noindex     ends at a page that search engines are told to leave out\n" +
 		"These are doubts, and somebody has to look:\n" +
-		"  unanswered  was not seen, because of no answer, a login, a robot check or a closed site\n" +
-		"  soft-404    ends at a page that looks like an error page\n" +
+		"  unanswered  was not seen or not understood: no answer, a login, too long, or not to be read\n" +
+		"  blocked     ends at a page for robots or a site that is closed\n" +
+		"  soft-404    ends at a page that looks like an error page, or like the start page under another name\n" +
 		"  same-page   ends at a page with the same text as another new address\n" +
 		"  empty       ends at a page that shows nothing without JavaScript\n" +
 		"  depends     has a redirect that says that others may be sent elsewhere, and nobody looked\n" +
-		"  spelling    is known in another spelling than the map has, and --also did not look at that\n" +
+		"  spelling    is known in another spelling or with another query than the map has, and nobody looked\n" +
 		"  unread      is a line in a file of --known that cannot be read\n" +
 		"JavaScript is never run, so a page that sends its visitors on with it is not noticed.\n\n" +
 		"Every address is looked at as the map has it, by a visitor without cookies and without a language. With --also it is\n" +

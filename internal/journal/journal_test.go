@@ -37,7 +37,12 @@ func open(t *testing.T, name string, now time.Time) (book *journal.Journal, fact
 
 	facts = map[string]*look.Fact{}
 
-	book, err = journal.Open(name, version, settings, now, func(key string, fact *look.Fact) { facts[key] = fact })
+	book, err = journal.Open(name, version, settings, now, &journal.Reader{
+		Recall: func(key string, fact *look.Fact) { facts[key] = fact },
+		Rest: func(host string, until time.Time) {
+			facts["rest "+host] = &look.Fact{Broken: until.Format(time.RFC3339)}
+		},
+	})
 
 	return book, facts, err //nolint:wrapcheck // the tests look at it
 }
@@ -173,6 +178,24 @@ func TestGoesOnAfterItWasKilledHalfway(t *testing.T) {
 
 	if facts["d"] == nil || facts["d"].Status != 404 {
 		t.Errorf("the answer after the cut line is %+v", facts["d"])
+	}
+}
+
+func TestRemembersWhoWantsToBeLeftAlone(t *testing.T) {
+	t.Parallel()
+
+	name := filepath.Join(t.TempDir(), "run")
+	until := time.Now().Add(48 * time.Hour).UTC()
+
+	book, _ := mustOpen(t, name, time.Now())
+	book.Rest("www.example.com", until)
+	shut(t, book)
+
+	book, facts := mustOpen(t, name, time.Now())
+	shut(t, book)
+
+	if got := facts["rest www.example.com"]; got == nil || got.Broken != until.Format(time.RFC3339) {
+		t.Errorf("rest = %+v, want %v", got, until)
 	}
 }
 

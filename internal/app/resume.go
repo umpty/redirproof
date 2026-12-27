@@ -15,17 +15,18 @@ import (
 )
 
 // remember opens the file of --resume. Without that option there is no journal.
-func remember(input *command.Input, settings *ask.Settings, version string, follower *look.Follower) (*journal.Journal, error) {
+func remember(input *command.Input, settings *ask.Settings, client *ask.Client, version string, follower *look.Follower) (*journal.Journal, error) {
 	if input.Resume == "" {
 		return nil, nil //nolint:nilnil // no journal was asked for
 	}
 
-	book, err := journal.Open(input.Resume, version, fingerprint(settings), time.Now(), follower.Recall)
+	book, err := journal.Open(input.Resume, version, fingerprint(settings), time.Now(), &journal.Reader{Recall: follower.Recall, Rest: client.Rest})
 	if err != nil {
 		return nil, unusable(input.Resume, err)
 	}
 
 	follower.Keep(book.Keep)
+	client.Tell(book.Rest)
 
 	return book, nil
 }
@@ -54,7 +55,7 @@ func fingerprint(settings *ask.Settings) string {
 // finish closes the journal. It stays when something was not seen, so that the next run asks only for that.
 func finish(book *journal.Journal, name string, results []look.Result) []string {
 	complete := !slices.ContainsFunc(results, func(result look.Result) bool {
-		return result.Way == nil || slices.ContainsFunc(result.Findings, func(one look.Finding) bool { return one.Kind == look.Unanswered })
+		return result.Way == nil || slices.ContainsFunc(result.Findings, func(one look.Finding) bool { return one.Kind == look.Unanswered || one.Kind == look.Blocked })
 	})
 
 	said := []string{}

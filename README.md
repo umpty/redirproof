@@ -64,7 +64,35 @@ Before the move, with the real names on a server that is not public yet:
 redirproof check map.csv --connect old.example.com=127.0.0.1:8443 --connect www.example.com=127.0.0.1:8443 --ca staging.pem
 ```
 
-In a script the exit code is 0 when every address was looked at and is right, 1 when something is wrong, 2 for a map or an option that cannot be used, and 3 when nothing is certainly wrong but not everything could be judged.
+When that server asks for a password, write it into a file that only you can read, with `--login`:
+
+```
+https://www.example.com name:password
+```
+
+The password goes to that site only, never to another host, and never from https to http.
+
+### Other visitors and other spellings
+
+Each address is looked at as the map has it, by a visitor without cookies and without a language. `--also` looks again in another way, and each way costs as many requests again:
+
+```sh
+redirproof check map.csv --also scheme --also www --also slash --also query --also crawler --also language=nl
+```
+
+`crawler` and `browser` call themselves Googlebot and Chrome. A firewall that checks who Google is refuses the first, which is then reported as not seen.
+
+### Addresses that the map forgets
+
+```sh
+redirproof check map.csv --known sitemap.xml --known access.log --ignore '*.css' --ignore '/assets/*'
+```
+
+`--known` takes a sitemap, an access log in the usual format of Apache and nginx, or a list with one address on each line, also packed with gzip. What is not in the map is reported as `lost`, the most asked for first. Those addresses are not asked for. Of an access log only the path is used. Names, numbers, referrers and queries are dropped, and parts of a path that look like a mail address or a token are written as `***`.
+
+### In a script
+
+The exit code is 0 when every address was looked at and is right, 1 when something is wrong, 2 for a map or an option that cannot be used, and 3 when nothing is certainly wrong but not everything could be judged.
 
 ### What it does to a server
 

@@ -42,23 +42,31 @@ const (
 	SamePage Kind = "same-page"
 	// Empty has nothing to see.
 	Empty Kind = "empty"
+	// Depends is a redirect that says that others may be sent elsewhere.
+	Depends Kind = "depends"
+	// Lost is a known address that the map does not have.
+	Lost Kind = "lost"
+	// Spelling is a known address that the map has in another spelling, and that nobody looked at.
+	Spelling Kind = "spelling"
+	// Unread is a line in a file with known addresses that cannot be read.
+	Unread Kind = "unread"
 	// Unanswered could not be looked at.
 	Unanswered Kind = "unanswered"
 )
 
 // Kinds are all kinds, the most serious first.
 func Kinds() []Kind {
-	return []Kind{LoopKind, Dead, Wrong, Unmoved, Slash, Chain, Temporary, Refresh, Canonical, NoIndex, Unanswered, SoftError, SamePage, Empty}
+	return []Kind{LoopKind, Dead, Wrong, Unmoved, Slash, Chain, Temporary, Refresh, Canonical, NoIndex, Lost, Unanswered, SoftError, SamePage, Empty, Depends, Spelling, Unread}
 }
 
 // Certain tells whether a finding of this kind is a fault. The other kinds only say that nobody can be sure.
 func (k Kind) Certain() bool {
-	return !slices.Contains([]Kind{Unanswered, SoftError, SamePage, Empty}, k)
+	return !slices.Contains([]Kind{Unanswered, SoftError, SamePage, Empty, Depends, Spelling, Unread}, k)
 }
 
 // Allowable are the kinds that the user can decide to let through.
 func Allowable() []Kind {
-	return []Kind{Slash, Temporary, Refresh, Canonical, NoIndex, SoftError, SamePage, Empty}
+	return []Kind{Slash, Temporary, Refresh, Canonical, NoIndex, SoftError, SamePage, Empty, Depends, Spelling, Unread}
 }
 
 // Finding is one thing that is not right.
@@ -83,6 +91,8 @@ func (f *Finding) Sentence() string {
 type Rules struct {
 	// Values may be shown in the text of a finding.
 	Values address.Values
+	// Extras are the ways in which every address is looked at.
+	Extras []Extra
 	// Redirects is how many of them may lie between an old address and its new one.
 	Redirects int
 }
@@ -90,7 +100,7 @@ type Rules struct {
 // Judge compares the way of an old address with what the map wants. Without findings it is right.
 // The most serious finding comes first.
 func (r *Rules) Judge(way *Way, want *sheet.Want) []Finding {
-	judge := &judge{way: way, want: want, redirects: r.Redirects, values: r.Values}
+	judge := &judge{way: way, want: want, redirects: r.Redirects, values: r.Values, extras: r.Extras}
 
 	if want.Gone != 0 {
 		judge.redirects--
@@ -116,6 +126,7 @@ type judge struct {
 	want      *sheet.Want
 	findings  []Finding
 	values    address.Values
+	extras    []Extra
 	redirects int
 }
 
@@ -187,7 +198,11 @@ func (j *judge) failed() {
 }
 
 func (j *judge) arrives() bool {
-	return j.want.Gone == 0 && j.way.Place.Key() == j.want.New.Key()
+	return reaches(&j.way.Place, j.want)
+}
+
+func reaches(place *address.Address, want *sheet.Want) bool {
+	return want.Gone == 0 && (place.Key() == want.New.Key() || shares(want.Or, place))
 }
 
 func (j *judge) arrived() {
@@ -256,6 +271,10 @@ func (j *judge) reads() {
 	}
 
 	for index := range page.Canonical {
+		if same(&page.Canonical[index], &j.want.New) {
+			continue
+		}
+
 		j.here(Canonical, "calls "+j.values.Show(&page.Canonical[index])+" the original")
 	}
 
@@ -308,6 +327,11 @@ func (j *judge) hops() {
 
 	for index := range j.way.Hops {
 		hop := &j.way.Hops[index]
+
+		for _, name := range unsettled(hop.Varies, j.extras) {
+			j.add(Depends, "gives another answer for another "+name+", as it says: "+remedy(name)+" looks at that")
+		}
+
 		if IsPermanent(hop.Status) {
 			continue
 		}

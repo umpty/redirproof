@@ -50,6 +50,8 @@ var (
 type Want struct {
 	// New is where it has to lead.
 	New address.Address
+	// Or is another address that is right too, or nothing.
+	Or *address.Address
 	// Gone is 410 or 404 when it has to be gone, and else 0.
 	Gone int
 }

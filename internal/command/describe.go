@@ -122,6 +122,7 @@ func notes(name Name) string {
 		"  slash       ends at the right address but for the slash at its end\n" +
 		"  chain       takes more redirects than allowed\n" +
 		"  temporary   has a 302, 303 or 307 on its way\n" +
+		"  lost        is known from a file of --known, and not in the map\n" +
 		"  refresh     ends at a page that sends its visitors on\n" +
 		"  canonical   ends at a page that calls another address the original\n" +
 		"  noindex     ends at a page that search engines are told to leave out\n" +
@@ -130,7 +131,21 @@ func notes(name Name) string {
 		"  soft-404    ends at a page that looks like an error page\n" +
 		"  same-page   ends at a page with the same text as another new address\n" +
 		"  empty       ends at a page that shows nothing without JavaScript\n" +
-		"JavaScript is never run, so a page that sends its visitors on with it is not noticed."
+		"  depends     has a redirect that says that others may be sent elsewhere, and nobody looked\n" +
+		"  spelling    is known in another spelling than the map has, and --also did not look at that\n" +
+		"  unread      is a line in a file of --known that cannot be read\n" +
+		"JavaScript is never run, so a page that sends its visitors on with it is not noticed.\n\n" +
+		"Every address is looked at as the map has it, by a visitor without cookies and without a language. With --also it is\n" +
+		"looked at again, and has to lead to the same new address:\n" +
+		"  scheme       with http in place of https, or the other way round\n" +
+		"  www          with www in front of the host, or without it\n" +
+		"  slash        with a slash at the end, or without it\n" +
+		"  query        with ?utm_source=redirproof, which may come along to the new address\n" +
+		"  case         with the path in capitals\n" +
+		"  crawler      calling itself Googlebot\n" +
+		"  browser      calling itself Chrome, in English, with the cookies it gets on the way\n" +
+		"  returning    the same, a second time, with the cookies of the first\n" +
+		"  language=nl  asking for this language"
 }
 
 // Manual is the manual page.

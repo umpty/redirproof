@@ -18,7 +18,7 @@ const farthest = 10
 
 // Asker sends one request.
 type Asker interface {
-	Get(ctx context.Context, to *address.Address) (*ask.Answer, error)
+	Get(ctx context.Context, to *address.Address, as *ask.Visitor) (*ask.Answer, error)
 }
 
 // Fact is what is kept of an answer.
@@ -29,7 +29,9 @@ type Fact struct {
 	// Broken says why the target of a redirect cannot be used.
 	Broken string
 	// Page is what an answer with status 200 holds.
-	Page   *page.Page
+	Page *page.Page
+	// Varies are the headers of a visitor that a redirect depends on, as it says itself.
+	Varies []string
 	Status int
 }
 
@@ -38,6 +40,7 @@ func (f *Fact) Redirects() bool { return f.Next != nil || f.Broken != "" }
 
 // Hop is one step on the way.
 type Hop struct {
+	Varies []string
 	From   address.Address
 	To     address.Address
 	Status int
@@ -116,12 +119,12 @@ func (f *Follower) Use(asker Asker) { f.asker = asker }
 func (f *Follower) Inside(host string) bool { return f.inside[host] }
 
 // Follow goes from the address to where the redirects end. The error only says that the run was stopped.
-func (f *Follower) Follow(ctx context.Context, from *address.Address) (*Way, error) {
+func (f *Follower) Follow(ctx context.Context, from *address.Address, as *ask.Visitor) (*Way, error) {
 	way := &Way{Place: *from}
 	been := map[string]bool{from.Key(): true}
 
 	for {
-		fact, err := f.Look(ctx, &way.Place)
+		fact, err := f.Look(ctx, &way.Place, as)
 		if err != nil {
 			return nil, err
 		}
@@ -142,7 +145,7 @@ func (f *Follower) Follow(ctx context.Context, from *address.Address) (*Way, err
 		}
 
 		next := *fact.Next
-		way.Hops = append(way.Hops, Hop{From: way.Place, To: next, Status: fact.Status})
+		way.Hops = append(way.Hops, Hop{From: way.Place, To: next, Status: fact.Status, Varies: fact.Varies})
 		way.Place = next
 
 		if end, stops := f.stop(way, been); stops {
@@ -168,9 +171,18 @@ func (f *Follower) stop(way *Way, been map[string]bool) (End, bool) {
 	}
 }
 
-// Look asks for one address, unless somebody did already.
-func (f *Follower) Look(ctx context.Context, at *address.Address) (*Fact, error) {
-	key := at.Written()
+// Look asks for one address, unless the same visitor did already. A visitor with cookies always asks.
+func (f *Follower) Look(ctx context.Context, at *address.Address, as *ask.Visitor) (*Fact, error) {
+	if as.Jar != nil {
+		answer, err := f.asker.Get(ctx, at, as)
+		if err != nil {
+			return nil, err //nolint:wrapcheck // it only says that the run was stopped
+		}
+
+		return learn(at, answer), nil
+	}
+
+	key := as.Name + " " + at.Written()
 
 	f.lock.Lock()
 	found, known := f.seen[key]
@@ -191,7 +203,7 @@ func (f *Follower) Look(ctx context.Context, at *address.Address) (*Fact, error)
 
 	var answer *ask.Answer
 
-	if answer, found.err = f.asker.Get(ctx, at); found.err == nil {
+	if answer, found.err = f.asker.Get(ctx, at, as); found.err == nil {
 		found.fact = learn(at, answer)
 	}
 
@@ -206,6 +218,7 @@ func learn(at *address.Address, answer *ask.Answer) *Fact {
 
 	if isRedirect(answer.Status) {
 		fact.follow(at, answer.Header)
+		fact.Varies = varies(answer.Header)
 	}
 
 	if answer.Status == http.StatusOK {
@@ -215,6 +228,21 @@ func learn(at *address.Address, answer *ask.Answer) *Fact {
 	}
 
 	return fact
+}
+
+func varies(header http.Header) []string {
+	var names []string
+
+	for _, value := range header.Values("Vary") {
+		for part := range strings.SplitSeq(strings.ToLower(value), ",") {
+			name := strings.TrimSpace(part)
+			if slices.Contains([]string{"user-agent", "accept-language", "cookie"}, name) && !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+
+	return names
 }
 
 func isRedirect(status int) bool {

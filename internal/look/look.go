@@ -10,6 +10,7 @@ import (
 
 	"github.com/umpty/redirproof/internal/address"
 	"github.com/umpty/redirproof/internal/ask"
+	"github.com/umpty/redirproof/internal/page"
 )
 
 // farthest is how many redirects are followed. Search engines stop there too.
@@ -27,6 +28,8 @@ type Fact struct {
 	Next *address.Address
 	// Broken says why the target of a redirect cannot be used.
 	Broken string
+	// Page is what an answer with status 200 holds.
+	Page   *page.Page
 	Status int
 }
 
@@ -203,6 +206,12 @@ func learn(at *address.Address, answer *ask.Answer) *Fact {
 
 	if isRedirect(answer.Status) {
 		fact.follow(at, answer.Header)
+	}
+
+	if answer.Status == http.StatusOK {
+		fact.Page = page.Read(&page.Source{
+			At: at, Header: answer.Header, Body: answer.Body, HTML: answer.Page, Cut: answer.Cut, Empty: answer.Empty,
+		})
 	}
 
 	return fact

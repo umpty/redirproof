@@ -2,6 +2,7 @@ package look_test
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"net/http"
 	"strings"
@@ -17,6 +18,7 @@ import (
 const (
 	oldSite = "http://old.example"
 	newSite = "https://new.example"
+	goal    = newSite + "/b"
 )
 
 const (
@@ -25,7 +27,9 @@ const (
 	wrong      = string(look.Wrong)
 	slash      = string(look.Slash)
 	chain      = string(look.Chain)
+	unmoved    = string(look.Unmoved)
 	temporary  = string(look.Temporary)
+	softError  = string(look.SoftError)
 	unanswered = string(look.Unanswered)
 )
 
@@ -35,7 +39,14 @@ type server map[string]string
 func (s server) Get(_ context.Context, to *address.Address) (*ask.Answer, error) {
 	said, known := s[to.Written()]
 	if !known {
-		return &ask.Answer{Status: http.StatusOK, Header: http.Header{}}, nil
+		said, known = s["*"]
+		said = strings.NewReplacer("{path}", to.Path(), "{random}", rand.Text()).Replace(said)
+	}
+
+	if !known {
+		return &ask.Answer{
+			Status: http.StatusOK, Header: http.Header{"Content-Type": {"text/html"}}, Page: true, Body: []byte("<h1>Page</h1>" + to.Written()),
+		}, nil
 	}
 
 	status, target, _ := strings.Cut(said, " ")
@@ -44,6 +55,10 @@ func (s server) Get(_ context.Context, to *address.Address) (*ask.Answer, error)
 	}
 
 	answer := &ask.Answer{Header: http.Header{}}
+	if status == "page" {
+		return &ask.Answer{Status: http.StatusOK, Header: http.Header{"Content-Type": {"text/html"}}, Page: true, Body: []byte(target)}, nil
+	}
+
 	for _, digit := range status {
 		answer.Status = 10*answer.Status + int(digit-'0')
 	}
@@ -100,25 +115,64 @@ func judge(t *testing.T, asker look.Asker, from, target string, redirects int) (
 
 	for _, finding := range findings {
 		kind = append(kind, string(finding.Kind))
-		text = append(text, finding.Text)
+		text = append(text, finding.Sentence())
 	}
 
 	return strings.Join(kind, " "), strings.Join(text, "; ")
 }
 
+type trial struct {
+	name  string
+	site  server
+	old   string
+	goal  string
+	kinds string
+	text  string
+}
+
+func (test *trial) run(t *testing.T) {
+	t.Helper()
+
+	if test.old == "" {
+		test.old = oldSite + "/a"
+	}
+
+	if test.goal == "" {
+		test.goal = goal
+	}
+
+	kinds, texts := judge(t, test.site, test.old, test.goal, 1)
+	if kinds != test.kinds || !strings.Contains(texts, test.text) || strings.Contains(texts, "s3cret") {
+		t.Errorf("found %q: %q, want %q: %q", kinds, texts, test.kinds, test.text)
+	}
+}
+
+func TestReadsThePageAtTheEnd(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []trial{
+		{name: "refresh in place of a redirect", site: server{oldSite + "/a": "page <meta http-equiv=refresh content='0;url=" + goal + "'>"}, kinds: unmoved, text: "which is no redirect"},
+		{name: "old is a robot check", site: server{oldSite + "/a": "page <title>Just a moment...</title>"}, kinds: unanswered, text: "Just a moment"},
+		{name: "refresh to elsewhere", site: server{oldSite + "/a": "301 " + goal, goal: "page <meta http-equiv=refresh content='0;url=/c?t=s3cret'>x"}, kinds: "refresh", text: "/c?t=***"},
+		{name: "canonical", site: server{oldSite + "/a": "301 " + goal, goal: "page <link rel=canonical href=/c>x"}, kinds: "canonical", text: "calls https://new.example/c the original"},
+		{name: "noindex", site: server{oldSite + "/a": "301 " + goal, goal: "page <meta name=robots content=noindex>x"}, kinds: "noindex"},
+		{name: "error page", site: server{oldSite + "/a": "301 " + goal, goal: "page <title>Page not found</title>x"}, kinds: softError, text: `calls itself "Page not found"`},
+		{name: "robot check", site: server{oldSite + "/a": "301 " + goal, goal: "page <title>Attention Required!</title>x"}, kinds: unanswered},
+		{name: "nothing to see", site: server{oldSite + "/a": "301 " + goal, goal: "page <div id=root></div>"}, kinds: "empty"},
+		{name: "page in place of a file", site: server{oldSite + "/a": "301 " + goal + ".pdf"}, goal: goal + ".pdf", kinds: softError, text: "not the file"},
+		{name: "too deep", site: server{oldSite + "/a": "301 " + goal, goal: "page " + strings.Repeat("<div>", 600) + "x"}, kinds: "unanswered empty", text: "too deep"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			test.run(t)
+		})
+	}
+}
+
 func TestJudgesTheWay(t *testing.T) {
 	t.Parallel()
 
-	const goal = newSite + "/b"
-
-	for _, test := range []struct {
-		name  string
-		site  server
-		old   string
-		goal  string
-		kinds string
-		text  string
-	}{
+	for _, test := range []trial{
 		{name: "301", site: server{oldSite + "/a": "301 " + goal}},
 		{name: "308", site: server{oldSite + "/a": "308 " + goal}},
 		{name: "other spelling", site: server{oldSite + "/a": "301 HTTPS://NEW.example:443/%62"}},
@@ -142,7 +196,7 @@ func TestJudgesTheWay(t *testing.T) {
 		{
 			name:  "chain with a temporary step",
 			site:  server{oldSite + "/a": "301 /c", oldSite + "/c": "302 " + goal},
-			kinds: "chain temporary", text: "http://old.example/c answers 302",
+			kinds: "chain temporary", text: "leads to http://old.example/c, which answers 302",
 		},
 		{name: "home page", site: server{oldSite + "/a": "301 " + newSite}, kinds: wrong, text: "goes to https://new.example/, expected " + goal},
 		{name: "http in place of https", site: server{oldSite + "/a": "301 http://new.example/b"}, kinds: wrong, text: "goes to http://new.example/b"},
@@ -151,9 +205,9 @@ func TestJudgesTheWay(t *testing.T) {
 		{name: "slash", site: server{oldSite + "/a": "301 " + goal + "/"}, kinds: slash, text: "goes to " + goal + "/, expected"},
 		{name: "no slash", site: server{oldSite + "/a": "301 " + goal}, goal: goal + "/", kinds: slash, text: "goes to " + goal + ", expected"},
 		{name: "lost fragment", site: server{oldSite + "/a": "301 " + goal}, goal: goal + "#x", kinds: wrong, text: "expected #x"},
-		{name: "no redirect", kinds: "unmoved", text: "answers itself, expected a redirect to " + goal},
+		{name: "no redirect", kinds: unmoved, text: "answers itself, expected a redirect to " + goal},
 		{name: "old is dead", site: server{oldSite + "/a": "404"}, kinds: dead, text: "answers 404"},
-		{name: "new is dead", site: server{oldSite + "/a": "301 " + goal, goal: "404"}, kinds: dead, text: goal + " answers 404"},
+		{name: "new is dead", site: server{oldSite + "/a": "301 " + goal, goal: "404"}, kinds: dead, text: "leads to " + goal + ", which answers 404"},
 		{name: "new is empty", site: server{oldSite + "/a": "301 " + goal, goal: "204"}, kinds: dead, text: "answers 204"},
 		{name: "wrong and dead", site: server{oldSite + "/a": "301 " + newSite, newSite + "/": "500"}, kinds: "dead wrong", text: "answers 500"},
 		{name: "itself", site: server{oldSite + "/a": "301 /a"}, kinds: loop, text: "circles"},
@@ -166,7 +220,7 @@ func TestJudgesTheWay(t *testing.T) {
 		{name: "mail", site: server{oldSite + "/a": "301 mailto:x@new.example"}, kinds: dead, text: "neither http nor https"},
 		{name: "password", site: server{oldSite + "/a": "301 " + strings.Replace(goal, "//", "//a:s3cret@", 1)}, kinds: dead, text: "holds a user name"},
 
-		{name: "gone but a page", goal: "410", kinds: "unmoved", text: "expected 410"},
+		{name: "gone but a page", goal: "410", kinds: unmoved, text: "expected 410"},
 		{name: "gone with another status", site: server{oldSite + "/a": "404"}, goal: "410", kinds: dead, text: "answers 404, expected 410"},
 		{name: "gone but moved", site: server{oldSite + "/a": "301 " + newSite}, goal: "410", kinds: "wrong chain", text: "expected 410"},
 		{name: "gone after a step", site: server{oldSite + "/a": "301 /b", oldSite + "/b": "410"}, goal: "410", kinds: chain, text: "none is allowed"},
@@ -175,7 +229,7 @@ func TestJudgesTheWay(t *testing.T) {
 		{name: "block", site: server{oldSite + "/a": "403"}, kinds: unanswered, text: "answers 403"},
 		{name: "busy", site: server{oldSite + "/a": "301 " + goal, goal: "503"}, kinds: unanswered, text: "answers 503"},
 		{name: "silent", site: server{oldSite + "/a": "fail silent"}, kinds: unanswered, text: "gives no answer: because"},
-		{name: "silent target", site: server{oldSite + "/a": "301 " + goal, goal: "fail limited"}, kinds: unanswered, text: goal + " gives no answer"},
+		{name: "silent target", site: server{oldSite + "/a": "301 " + goal, goal: "fail limited"}, kinds: unanswered, text: "leads to " + goal + ", which gives no answer"},
 		{name: "silent wrong target", site: server{oldSite + "/a": "301 /c", oldSite + "/c": "fail gave up"}, kinds: "wrong unanswered"},
 		{name: "certificate", site: server{oldSite + "/a": "301 " + goal, goal: "fail certificate"}, kinds: dead, text: "cannot be opened"},
 		{name: "no host", site: server{oldSite + "/a": "fail no host"}, kinds: dead, text: "cannot be opened"},
@@ -183,19 +237,7 @@ func TestJudgesTheWay(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-
-			if test.old == "" {
-				test.old = oldSite + "/a"
-			}
-
-			if test.goal == "" {
-				test.goal = goal
-			}
-
-			kinds, texts := judge(t, test.site, test.old, test.goal, 1)
-			if kinds != test.kinds || !strings.Contains(texts, test.text) || strings.Contains(texts, "s3cret") {
-				t.Errorf("found %q: %q, want %q: %q", kinds, texts, test.kinds, test.text)
-			}
+			test.run(t)
 		})
 	}
 }

@@ -70,6 +70,10 @@ type Answer struct {
 	Status  int
 	// Cut tells that the page is longer than what was read.
 	Cut bool
+	// Page tells that this is a web page. Of other files the body is left out.
+	Page bool
+	// Empty tells that there was no body at all.
+	Empty bool
 }
 
 // Settings are the choices of the user.
@@ -376,8 +380,9 @@ func (c *Client) exchange(ctx context.Context, to *address.Address) *Answer {
 	}
 
 	answer := &Answer{Status: response.StatusCode, Header: response.Header}
-	answer.Body, answer.Cut, err = read(response)
-	if err != nil {
+	answer.Page = isPage(response.Header)
+
+	if err := answer.read(response); err != nil {
 		return c.explain(err)
 	}
 
@@ -385,29 +390,36 @@ func (c *Client) exchange(ctx context.Context, to *address.Address) *Answer {
 }
 
 // read takes the page when there is one. Of everything else it takes only as much as keeps the connection usable.
-func read(response *http.Response) (body []byte, cut bool, err error) {
-	if response.StatusCode != http.StatusOK || !IsPage(response.Header) {
-		_, copied := io.CopyN(io.Discard, response.Body, leftover)
-		if copied != nil && !errors.Is(copied, io.EOF) && response.StatusCode == http.StatusOK {
-			err = copied
-		}
-	} else {
-		body, err = io.ReadAll(io.LimitReader(response.Body, Longest+1))
+func (a *Answer) read(response *http.Response) error {
+	var (
+		length int64
+		err    error
+	)
+
+	if a.Status == http.StatusOK && a.Page {
+		a.Body, err = io.ReadAll(io.LimitReader(response.Body, Longest+1))
+		length = int64(len(a.Body))
+		a.Cut = length > Longest
+		a.Body = a.Body[:min(length, Longest)]
+	} else if length, err = io.CopyN(io.Discard, response.Body, leftover); errors.Is(err, io.EOF) || a.Status != http.StatusOK {
+		err = nil
 	}
 
-	if closed := response.Body.Close(); err == nil && closed != nil {
+	a.Empty = length == 0
+
+	if closed := response.Body.Close(); err == nil {
 		err = closed
 	}
 
 	if err != nil {
-		return nil, false, fmt.Errorf("read: %w", err)
+		return fmt.Errorf("read: %w", err)
 	}
 
-	return body[:min(len(body), Longest)], len(body) > Longest, nil
+	return nil
 }
 
-// IsPage tells whether the headers announce a web page. An answer without a type counts as one, because a browser looks inside.
-func IsPage(header http.Header) bool {
+// isPage tells whether the headers announce a web page. An answer without a type counts as one, because a browser looks inside.
+func isPage(header http.Header) bool {
 	kind, _, _ := strings.Cut(strings.ToLower(header.Get("Content-Type")), ";")
 
 	return slices.Contains([]string{"", "text/html", "application/xhtml+xml"}, strings.TrimSpace(kind))

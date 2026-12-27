@@ -32,6 +32,12 @@ func moved(writer http.ResponseWriter, request *http.Request) {
 	}
 
 	path := request.URL.Path
+	if strings.Contains(path, "no-such-page") {
+		writer.WriteHeader(http.StatusNotFound)
+
+		return
+	}
+
 	fake.Page(writer, "<title>Page "+path+"</title>", "<h1>"+path+"</h1><p>All about "+path+"</p>")
 }
 
@@ -110,8 +116,8 @@ func TestSaysThatAllIsRight(t *testing.T) {
 		}
 	}
 
-	if count := len(site.Requests()); count != 4 {
-		t.Errorf("%d requests, want 4", count)
+	if count := len(site.Requests()); count != 6 {
+		t.Errorf("%d requests, want 4 and one for a page that does not exist before and after", count)
 	}
 }
 
@@ -153,6 +159,23 @@ func TestIsNotSureOfWhatItDidNotSee(t *testing.T) {
 
 	has(t, check(t, blocked, "/a,/new/a\n/b,/new/b\n"), report.Unsettled, "ok                1\n", "1 of 2 addresses could not be judged\n")
 	has(t, check(t, blocked, "/a,/new/a\n/b,/new/b\n", "--quiet"), report.Unsettled, "/b answers 403", "could not be judged\n")
+}
+
+func TestCountsWhatIsAllowed(t *testing.T) {
+	t.Parallel()
+
+	staging := func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("X-Robots-Tag", "noindex")
+		moved(writer, request)
+	}
+
+	has(t, check(t, staging, "/a,/new/a\n"), report.Faulty, "noindex           1\n")
+	has(t, check(t, staging, "/a,/new/a\n", "--allow", "noindex"), report.Right, "ok                1\n  allowed noindex: 1\n",
+		"the one address leads straight to its new one, apart from what --allow lets through\n")
+
+	if quiet := check(t, staging, "/a,/new/a\n", "--allow", "noindex", "--quiet"); quiet.output != "  allowed noindex: 1\n" {
+		t.Errorf("output with --quiet = %q", quiet.output)
+	}
 }
 
 func TestIsQuietWhenAllIsRight(t *testing.T) {
@@ -221,7 +244,7 @@ func TestNeverLooksInsideANetwork(t *testing.T) {
 
 	one := &visit{table: "http://169.254.169.254/latest,/new\nhttp://127.0.0.1:1/,/new\n"}
 	has(t, one.run(t.Context(), t), report.Unsettled,
-		"169.254.169.254 is at 169.254.169.254:80, which is not a public address: name it with --connect to look there")
+		"http://169.254.169.254/latest is at 169.254.169.254:80, which is not a public address: name it with --connect to look there")
 }
 
 func TestShowsHowFarItIs(t *testing.T) {

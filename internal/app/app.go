@@ -79,11 +79,23 @@ func Check(ctx context.Context, input *command.Input, around *Surroundings) (rep
 
 	watch := newProgress(around, len(table.Rows), input.Rate)
 	rules := &look.Rules{Redirects: input.Redirects, Values: values}
+	survey := look.NewSurvey(follower, table.Rows)
+	survey.Ask(ctx, input.Parallel)
+
 	results := look.Walk(ctx, follower, table.Rows, rules, input.Parallel, watch.step)
+
+	survey.AskAgain(ctx, input.Parallel)
+	survey.Compare(results, values)
+
+	for index := range results {
+		results[index].Allow(input.Allow)
+	}
 
 	watch.end()
 
-	found := &report.Report{Results: results, Values: values, All: input.All, Quiet: input.Quiet, Notes: notes(table, input, values)}
+	found := &report.Report{
+		Results: results, Values: values, All: input.All, Quiet: input.Quiet, Notes: append(notes(table, input, values), survey.Notes()...),
+	}
 
 	return found.Outcome(), found.Text(around.Output)
 }

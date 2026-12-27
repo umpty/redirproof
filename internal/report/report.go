@@ -64,6 +64,8 @@ func (r *Report) Text(to io.Writer) error {
 
 	if !r.Quiet || r.Outcome() != Right {
 		r.counts(&text)
+	} else {
+		r.allowed(&text)
 	}
 
 	if !r.Quiet {
@@ -109,6 +111,7 @@ func (r *Report) counts(text *strings.Builder) {
 	line := func(name string, count int) { fmt.Fprintf(text, "%-11s %7s\n", name, plain.Number(count)) }
 
 	line("ok", right)
+	r.allowed(text)
 
 	for _, kind := range look.Kinds() {
 		results := byKind[kind]
@@ -137,13 +140,42 @@ func (r *Report) counts(text *strings.Builder) {
 	}
 }
 
-func (r *Report) explain(result *look.Result) string {
-	texts := make([]string, 0, len(result.Findings))
-	for _, finding := range result.Findings {
-		texts = append(texts, finding.Text)
+// allowed names what --allow let through, also when nothing else is said.
+func (r *Report) allowed(text *strings.Builder) {
+	counts := make(map[look.Kind]int)
+
+	for index := range r.Results {
+		for _, finding := range r.Results[index].Allowed {
+			counts[finding.Kind]++
+		}
 	}
 
-	return r.Values.Show(&result.Row.Old) + " " + strings.Join(slices.Compact(texts), "; ")
+	for _, kind := range look.Allowable() {
+		if counts[kind] > 0 {
+			text.WriteString("  allowed " + string(kind) + ": " + plain.Number(counts[kind]) + "\n")
+		}
+	}
+}
+
+func (r *Report) explain(result *look.Result) string {
+	var text strings.Builder
+
+	text.WriteString(r.Values.Show(&result.Row.Old))
+
+	for index := range result.Findings {
+		finding := &result.Findings[index]
+
+		switch {
+		case index == 0:
+			text.WriteString(" " + finding.Sentence())
+		case finding.Place != "" && finding.Place == result.Findings[index-1].Place:
+			text.WriteString(", and " + finding.Text)
+		default:
+			text.WriteString("; " + finding.Sentence())
+		}
+	}
+
+	return text.String()
 }
 
 func (r *Report) verdict() string {
@@ -163,11 +195,16 @@ func (r *Report) verdict() string {
 	all := plain.Count(len(r.Results), "address", "addresses")
 
 	if faulty == 0 && unsettled == 0 {
+		text := "all " + all + " lead straight to their new one"
 		if len(r.Results) == 1 {
-			return "the one address leads straight to its new one"
+			text = "the one address leads straight to its new one"
 		}
 
-		return "all " + all + " lead straight to their new one"
+		if slices.ContainsFunc(r.Results, func(result look.Result) bool { return len(result.Allowed) > 0 }) {
+			text += ", apart from what --allow lets through"
+		}
+
+		return text
 	}
 
 	parts := []string{}

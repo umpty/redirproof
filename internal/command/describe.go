@@ -113,7 +113,8 @@ func notes(name Name) string {
 
 	return "The map is a table with an old and a new address on each line, with commas, semicolons or tabs. A page that is\n" +
 		"gone on purpose has 410 or 404 as its new address. An address is right when one permanent redirect leads to the\n" +
-		"new one, and that answers 200.\n" +
+		"new one, and that answers 200 with a page of its own. Addresses that do not exist are asked for too, to know what\n" +
+		"an error page of the new site looks like.\n" +
 		"  loop        goes round in circles or never ends\n" +
 		"  dead        ends at an error\n" +
 		"  wrong       ends at another address\n" +
@@ -121,7 +122,15 @@ func notes(name Name) string {
 		"  slash       ends at the right address but for the slash at its end\n" +
 		"  chain       takes more redirects than allowed\n" +
 		"  temporary   has a 302, 303 or 307 on its way\n" +
-		"  unanswered  could not be looked at"
+		"  refresh     ends at a page that sends its visitors on\n" +
+		"  canonical   ends at a page that calls another address the original\n" +
+		"  noindex     ends at a page that search engines are told to leave out\n" +
+		"These are doubts, and somebody has to look:\n" +
+		"  unanswered  was not seen, because of no answer, a login, a robot check or a closed site\n" +
+		"  soft-404    ends at a page that looks like an error page\n" +
+		"  same-page   ends at a page with the same text as another new address\n" +
+		"  empty       ends at a page that shows nothing without JavaScript\n" +
+		"JavaScript is never run, so a page that sends its visitors on with it is not noticed."
 }
 
 // Manual is the manual page.

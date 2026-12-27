@@ -16,6 +16,9 @@ import (
 	"strings"
 
 	"golang.org/x/net/html/charset"
+	"golang.org/x/text/encoding"
+	"golang.org/x/text/encoding/unicode"
+	"golang.org/x/text/transform"
 
 	"github.com/umpty/redirproof/internal/address"
 	"github.com/umpty/redirproof/internal/plain"
@@ -29,15 +32,19 @@ const (
 	packed        = "\x1f\x8b"
 	utf8Mark      = "\xef\xbb\xbf"
 	hidden        = "***"
+	deepest       = 1000
+	longestText   = 64 << 10
 )
 
 var (
-	errIndex = errors.New("is an index of sitemaps: give the sitemaps that it names, each with --known")
-	errXML   = errors.New("is XML, and no sitemap")
-	errJSON  = errors.New("holds JSON, which is not read: give a sitemap, an access log in the usual format, or a list with one address on each line")
-	errEmpty = errors.New("holds no addresses")
-	errMany  = errors.New("holds more than 2,000,000 different addresses")
-	errSite  = errors.New("holds addresses without a site: give it with --old")
+	errIndex  = errors.New("is an index of sitemaps: give the sitemaps that it names, each with --known")
+	errXML    = errors.New("is XML, and no sitemap")
+	errJSON   = errors.New("holds JSON, which is not read: give a sitemap, an access log in the usual format, or a list with one address on each line")
+	errFields = errors.New("is a log with a line of field names, which is not read: give an access log in the usual format of Apache and nginx, or a list")
+	errTable  = errors.New("is a table: give a list with one address on each line")
+	errEmpty  = errors.New("holds no addresses")
+	errMany   = errors.New("holds more than 2,000,000 different addresses")
+	errSite   = errors.New("holds addresses without a site: give it with --old")
 )
 
 // Entry is a known address that is not in the map.
@@ -58,11 +65,13 @@ type Entry struct {
 // Finder compares known addresses with a map.
 type Finder struct {
 	taken   map[string]bool
+	hosts   map[string]bool
 	near    map[string][]address.Address
 	lost    map[string]*Entry
 	site    *address.Address
 	ignore  []*regexp.Regexp
 	notes   []string
+	limits  []string
 	ignored int
 	// Unread counts the lines that nobody could read.
 	Unread int
@@ -73,12 +82,14 @@ type Finder struct {
 // With open, parts of an address that look like a secret are shown.
 func NewFinder(rows []sheet.Row, site *address.Address, ignore []*regexp.Regexp, open bool) *Finder {
 	finder := &Finder{
-		taken: map[string]bool{}, near: map[string][]address.Address{}, lost: map[string]*Entry{}, site: site, ignore: ignore, open: open,
+		taken: map[string]bool{}, hosts: map[string]bool{}, near: map[string][]address.Address{}, lost: map[string]*Entry{}, site: site, ignore: ignore, open: open,
 	}
 
 	for index := range rows {
 		row := &rows[index]
 		finder.taken[row.Old.Key()] = true
+		finder.hosts[row.Old.Host()] = true
+		finder.hosts[address.Sibling(row.Old.Host())] = true
 		finder.near[alike(&row.Old)] = append(finder.near[alike(&row.Old)], row.Old)
 
 		if row.Want.Gone == 0 {
@@ -110,20 +121,15 @@ type counter struct {
 	queries   int
 	unread    int
 	comments  int
+	others    int
 	firstBad  int
 }
 
 // Read takes the addresses of one file: a sitemap, an access log or a list, also when it is packed with gzip.
 func (f *Finder) Read(name string, from io.Reader) error {
-	reader := bufio.NewReaderSize(from, head)
-
-	if start, _ := reader.Peek(len(packed)); string(start) == packed { //nolint:errcheck // a short file has no mark
-		unpacked, err := gzip.NewReader(reader)
-		if err != nil {
-			return fmt.Errorf("unpack: %w", err)
-		}
-
-		reader = bufio.NewReaderSize(unpacked, head)
+	reader, err := unpack(from)
+	if err != nil {
+		return err
 	}
 
 	start, err := reader.Peek(head)
@@ -134,12 +140,9 @@ func (f *Finder) Read(name string, from io.Reader) error {
 	count := &counter{file: name}
 	start = bytes.TrimSpace(bytes.TrimPrefix(start, []byte(utf8Mark)))
 
-	switch {
-	case bytes.HasPrefix(start, []byte("<")):
+	if bytes.HasPrefix(start, []byte("<")) {
 		err = f.sitemap(reader, count)
-	case bytes.HasPrefix(start, []byte("{")):
-		return errJSON
-	default:
+	} else if err = isOther(start); err == nil {
 		err = f.lines(reader, count)
 	}
 
@@ -152,9 +155,63 @@ func (f *Finder) Read(name string, from io.Reader) error {
 	}
 
 	f.Unread += count.unread
-	f.notes = append(f.notes, count.text())
+
+	if count.isWhole() {
+		f.notes = append(f.notes, count.text())
+	} else {
+		f.limits = append(f.limits, count.text())
+	}
 
 	return nil
+}
+
+// unpack reads through gzip, and through the UTF-16 that spreadsheets on Windows write, with a mark in front.
+func unpack(from io.Reader) (*bufio.Reader, error) {
+	reader := bufio.NewReaderSize(from, head)
+
+	if start, _ := reader.Peek(len(packed)); string(start) == packed { //nolint:errcheck // a short file has no mark
+		unpacked, err := gzip.NewReader(reader)
+		if err != nil {
+			return nil, fmt.Errorf("unpack: %w", err)
+		}
+
+		reader = bufio.NewReaderSize(unpacked, head)
+	}
+
+	return bufio.NewReaderSize(transform.NewReader(reader, unicode.BOMOverride(encoding.Nop.NewDecoder())), head), nil
+}
+
+// isOther knows files that hold addresses in a way that is not read.
+func isOther(start []byte) error {
+	switch {
+	case bytes.HasPrefix(start, []byte("{")):
+		return errJSON
+	case bytes.HasPrefix(start, []byte("#")) && bytes.Contains(start, []byte("#Fields:")):
+		return errFields
+	case isTable(start):
+		return errTable
+	default:
+		return nil
+	}
+}
+
+// isWhole tells whether every line was taken as it stands.
+// isTable knows an export with more columns: the first line has names in it, or an address with something behind it.
+func isTable(start []byte) bool {
+	line, _, _ := strings.Cut(string(start), "\n")
+	line = strings.TrimSpace(line)
+
+	if strings.HasPrefix(line, "#") || strings.Contains(line, `" `) {
+		return false
+	}
+
+	cells := strings.FieldsFunc(line, func(letter rune) bool { return letter == ',' || letter == ';' || letter == '\t' })
+
+	return len(cells) > 1 && (strings.Contains(line, "\t") || !strings.Contains(cells[0], "/") || strings.Contains(cells[1], "://"))
+}
+
+func (c *counter) isWhole() bool {
+	return c.errors+c.redirects+c.methods+c.queries+c.comments+c.unread+c.others == 0
 }
 
 func (c *counter) text() string {
@@ -166,7 +223,7 @@ func (c *counter) text() string {
 		count int
 		about string
 	}{
-		{c.errors, "answered with an error"}, {c.redirects, "answered with a redirect"}, {c.methods, "with another method than GET"},
+		{c.errors, "answered with an error"}, {c.redirects, "answered with a redirect"}, {c.methods, "with another method than GET"}, {c.others, "for a host that is not in the map"},
 	} {
 		if left.count > 0 {
 			text.WriteString(", left out " + plain.Count(left.count, "request", "requests") + " " + left.about)
@@ -191,14 +248,31 @@ func (c *counter) text() string {
 	return text.String()
 }
 
+// decode reads the encoding that an XML file names. UTF-16 was read as such already, by its mark.
+func decode(label string, input io.Reader) (io.Reader, error) {
+	if strings.HasPrefix(strings.ToLower(label), "utf-16") {
+		return input, nil
+	}
+
+	decoded, err := charset.NewReaderLabel(label, input)
+	if err != nil {
+		return nil, fmt.Errorf("the encoding %s: %w", label, err)
+	}
+
+	return decoded, nil
+}
+
+// place is where a sitemap is read.
+type place struct {
+	path []string
+	text strings.Builder
+}
+
 func (f *Finder) sitemap(from io.Reader, count *counter) error {
 	decoder := xml.NewDecoder(from)
-	decoder.CharsetReader = charset.NewReaderLabel
+	decoder.CharsetReader = decode
 
-	var (
-		path []string
-		text strings.Builder
-	)
+	at := &place{}
 
 	for {
 		token, err := decoder.Token()
@@ -210,30 +284,39 @@ func (f *Finder) sitemap(from io.Reader, count *counter) error {
 			return fmt.Errorf("read the sitemap: %w", err)
 		}
 
-		switch part := token.(type) {
-		case xml.StartElement:
-			path = append(path, part.Name.Local)
-			if err := isSitemap(path); err != nil {
-				return err
-			}
-
-			text.Reset()
-		case xml.CharData:
-			text.Write(part)
-		case xml.EndElement:
-			if slices.Equal(path, []string{"urlset", "url", "loc"}) {
-				if err := f.address(strings.TrimSpace(text.String()), count); err != nil {
-					return err
-				}
-			}
-
-			path = path[:len(path)-1]
+		if err := f.part(token, at, count); err != nil {
+			return err
 		}
 	}
 }
 
+func (f *Finder) part(token xml.Token, at *place, count *counter) error {
+	switch part := token.(type) {
+	case xml.StartElement:
+		at.path = append(at.path, part.Name.Local)
+		at.text.Reset()
+
+		return isSitemap(at.path)
+	case xml.CharData:
+		if at.text.Len() < longestText {
+			at.text.Write(part)
+		}
+	case xml.EndElement:
+		isAddress := slices.Equal(at.path, []string{"urlset", "url", "loc"})
+		at.path = at.path[:len(at.path)-1]
+
+		if isAddress {
+			return f.address(strings.TrimSpace(at.text.String()), count)
+		}
+	}
+
+	return nil
+}
+
 func isSitemap(path []string) error {
 	switch {
+	case len(path) > deepest:
+		return errXML
 	case len(path) > 1 || path[0] == "urlset":
 		return nil
 	case path[0] == "sitemapindex":
@@ -336,9 +419,16 @@ func (f *Finder) request(request, status string, count *counter) error {
 
 // visited takes an address that somebody asked for. A query that the map does not have is dropped at once.
 func (f *Finder) visited(target string, count *counter) error {
-	at, err := f.parse(target)
+	at, err := f.parse(unescape(target))
 	if err != nil {
 		return count.bad(err)
+	}
+
+	// A request that names another host was made to use this server as a way to it.
+	if !strings.HasPrefix(target, "/") && !f.hosts[at.Host()] {
+		count.others++
+
+		return nil
 	}
 
 	bare := at.ReplaceQuery("")
@@ -359,6 +449,15 @@ func (f *Finder) visited(target string, count *counter) error {
 	}
 
 	return f.compare(&at, show, count)
+}
+
+// unescape turns the ways in which Apache and nginx write a strange byte into the way of an address.
+func unescape(target string) string {
+	if !strings.Contains(target, `\`) {
+		return target
+	}
+
+	return strings.NewReplacer(`\x`, "%", `\"`, "%22", `\\`, "%5C").Replace(target)
 }
 
 // onlyTracks tells whether a query says where a visitor came from, and nothing about the page.
@@ -569,8 +668,11 @@ func (f *Finder) Lost() []*Entry {
 	return entries
 }
 
-// Notes say what was read and what was left out.
+// Notes say which files were read to the last line.
 func (f *Finder) Notes() []string { return f.notes }
+
+// Limits say what was left out of the others, or counted in another way.
+func (f *Finder) Limits() []string { return f.limits }
 
 // Ignored is how many known addresses a pattern left out.
 func (f *Finder) Ignored() int { return f.ignored }

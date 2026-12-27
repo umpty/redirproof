@@ -53,14 +53,14 @@ func fingerprint(settings *ask.Settings) string {
 }
 
 // finish closes the journal. It stays when something was not seen, so that the next run asks only for that.
-func finish(book *journal.Journal, name string, results []look.Result) []string {
+func finish(book *journal.Journal, follower *look.Follower, name string, results []look.Result) []string {
 	complete := !slices.ContainsFunc(results, func(result look.Result) bool {
 		return result.Way == nil || slices.ContainsFunc(result.Findings, func(one look.Finding) bool { return one.Kind == look.Unanswered || one.Kind == look.Blocked })
 	})
 
 	said := []string{}
 
-	if count, oldest := book.Known(); count > 0 {
+	if count, oldest := follower.Earlier(); count > 0 {
 		said = append(said, plain.Count(count, "answer is", "answers are")+" of an earlier run, the oldest of "+oldest.UTC().Format(time.DateTime)+" UTC")
 	}
 

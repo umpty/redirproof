@@ -24,6 +24,7 @@ const (
 var (
 	errStrange = errors.New("is no file of an interrupted run, and is left as it is: give another name")
 	errOther   = errors.New("belongs to a run with another version or other options: give the same ones, or remove the file")
+	errBusy    = errors.New("is in use by another run: wait for that one, or give another name")
 	errBroken  = errors.New("cannot be read: remove the file to begin anew")
 )
 
@@ -38,32 +39,32 @@ type entry struct {
 	Key    string     `json:"key,omitempty"`
 	// Host wants to be left alone until the moment.
 	Host string `json:"host,omitempty"`
+	// Machine is the address behind that host, which has other names too.
+	Machine string `json:"machine,omitempty"`
 }
 
 // Reader takes what an earlier run knew.
 type Reader struct {
 	// Recall takes an answer that is not too old.
-	Recall func(key string, fact *look.Fact)
-	// Rest takes the moment until which a host wants to be left alone.
-	Rest func(host string, until time.Time)
+	Recall func(key string, moment time.Time, fact *look.Fact)
+	// Rest takes the moment until which a host and its machine want to be left alone.
+	Rest func(host, machine string, until time.Time)
 }
 
 // Journal is an open file with answers.
 type Journal struct {
 	file   *os.File
 	failed error
-	oldest time.Time
 	name   string
 	lock   sync.Mutex
-	known  int
 }
 
 // Open opens the file, or makes it, and gives what is in it to the reader.
 // Answers of another version, or that were made with other settings, are refused.
 func Open(name, version, settings string, now time.Time, to *Reader) (*Journal, error) {
-	file, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE, ownerOnly) //nolint:gosec // the user names this file
+	file, err := openAlone(name)
 	if err != nil {
-		return nil, fmt.Errorf("open: %w", err)
+		return nil, err
 	}
 
 	journal := &Journal{file: file, name: name}
@@ -73,6 +74,32 @@ func Open(name, version, settings string, now time.Time, to *Reader) (*Journal, 
 	}
 
 	return journal, nil
+}
+
+// openAlone opens the file for this run only. A run that ends takes the file away, so the name is looked at once more
+// after the lock is there.
+func openAlone(name string) (*os.File, error) {
+	const often = 5
+
+	for range often {
+		file, err := openLocked(name)
+		if err != nil {
+			return nil, err
+		}
+
+		held, err := file.Stat()
+		named, gone := os.Stat(name)
+
+		if err == nil && gone == nil && os.SameFile(held, named) {
+			return file, nil
+		}
+
+		if err := file.Close(); err != nil {
+			return nil, fmt.Errorf("close: %w", err)
+		}
+	}
+
+	return nil, errBusy
 }
 
 func (j *Journal) read(want *heading, now time.Time, to *Reader) error {
@@ -108,7 +135,7 @@ func (j *Journal) read(want *heading, now time.Time, to *Reader) error {
 
 		whole += int64(len(line))
 
-		if err := j.take(line, now, to); err != nil {
+		if err := take(line, now, to); err != nil {
 			return err
 		}
 	}
@@ -128,14 +155,14 @@ func belongs(first []byte, want *heading) error {
 }
 
 // take reads one answer, and passes over one that is too old.
-func (j *Journal) take(line []byte, now time.Time, to *Reader) error {
+func take(line []byte, now time.Time, to *Reader) error {
 	var one entry
-	if json.Unmarshal(line, &one) != nil || one.Host == "" && (one.Fact == nil || one.Key == "") {
+	if json.Unmarshal(line, &one) != nil || one.Host == "" && (one.Fact == nil || one.Key == "" || !one.Fact.Whole()) {
 		return errBroken
 	}
 
 	if one.Host != "" {
-		to.Rest(one.Host, one.Moment)
+		to.Rest(one.Host, one.Machine, one.Moment)
 
 		return nil
 	}
@@ -144,13 +171,7 @@ func (j *Journal) take(line []byte, now time.Time, to *Reader) error {
 		return nil
 	}
 
-	if j.oldest.IsZero() || one.Moment.Before(j.oldest) {
-		j.oldest = one.Moment
-	}
-
-	j.known++
-
-	to.Recall(one.Key, one.Fact)
+	to.Recall(one.Key, one.Moment, one.Fact)
 
 	return nil
 }
@@ -186,8 +207,10 @@ func (j *Journal) Keep(key string, fact *look.Fact) {
 	j.add(&entry{Moment: time.Now().UTC(), Fact: fact, Key: key})
 }
 
-// Rest writes down until when a host wants to be left alone.
-func (j *Journal) Rest(host string, until time.Time) { j.add(&entry{Moment: until.UTC(), Host: host}) }
+// Rest writes down until when a host and its machine want to be left alone.
+func (j *Journal) Rest(host, machine string, until time.Time) {
+	j.add(&entry{Moment: until.UTC(), Host: host, Machine: machine})
+}
 
 func (j *Journal) add(line *entry) {
 	j.lock.Lock()
@@ -197,9 +220,6 @@ func (j *Journal) add(line *entry) {
 		j.failed = j.write(line)
 	}
 }
-
-// Known says how many answers come from an earlier run, and since when.
-func (j *Journal) Known() (count int, oldest time.Time) { return j.known, j.oldest }
 
 // Close ends the journal, and leaves the file for the next run.
 func (j *Journal) Close() error {
@@ -212,7 +232,7 @@ func (j *Journal) Close() error {
 
 // Remove ends the journal of a run that saw everything.
 func (j *Journal) Remove() error {
-	if err := errors.Join(j.file.Close(), os.Remove(j.name)); err != nil {
+	if err := removeOpen(j.file, j.name); err != nil {
 		return fmt.Errorf("remove %s: %w", j.name, err)
 	}
 

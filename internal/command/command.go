@@ -214,7 +214,7 @@ func options() []option {
 			on(func(input *Input) *bool { return &input.ShowValues }),
 		},
 		{
-			"quiet", "q", "", "print nothing when every address is right", check,
+			"quiet", "q", "", "print only what is not right, and what limits the verdict", check,
 			on(func(input *Input) *bool { return &input.Quiet }),
 		},
 		{

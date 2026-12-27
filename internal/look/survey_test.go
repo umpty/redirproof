@@ -159,7 +159,7 @@ func TestSaysWhenAHostBarsWhatDoesNotExist(t *testing.T) {
 		survey := look.NewSurvey(follower, rows)
 		survey.Ask(t.Context(), 1)
 
-		if notes := survey.Notes(); len(notes) != 1 || !strings.Contains(notes[0], "answers "+status+" for an address that does not exist") {
+		if notes := survey.Limits(); len(notes) != 1 || !strings.Contains(notes[0], "answers "+status+" for an address that does not exist") {
 			t.Errorf("notes = %q", notes)
 		}
 	}
@@ -284,7 +284,7 @@ func TestSaysWhereItDidNotTry(t *testing.T) {
 		rows[index].Want.New = parse(t, fmt.Sprintf("%s/%d/x", newSite, index))
 	}
 
-	notes := look.NewSurvey(look.NewFollower(nil, nil), rows).Notes()
+	notes := look.NewSurvey(look.NewFollower(nil, nil), rows).Limits()
 	if len(notes) != 1 || !strings.Contains(notes[0], "in 50 of its 60 parts") {
 		t.Errorf("notes = %q", notes)
 	}

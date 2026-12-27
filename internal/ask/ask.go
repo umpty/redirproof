@@ -76,7 +76,7 @@ type Answer struct {
 	// Cut tells that there is more than what was read.
 	Cut     bool
 	machine string
-	// Page tells that this is a web page. Of other files the body holds the start.
+	// Page tells that this is a web page.
 	Page bool
 	// Empty tells that there was no body at all.
 	Empty bool
@@ -111,7 +111,9 @@ type Client struct {
 	hosts     map[string]*host
 	// closed are the machines that asked for a longer rest than the user allows, whatever name they are asked under.
 	closed   map[string]string
-	told     func(host string, until time.Time)
+	told     func(host, machine string, until time.Time)
+	paced    func(slower float64)
+	slower   float64
 	settings Settings
 	lock     sync.Mutex
 	asked    int
@@ -119,7 +121,7 @@ type Client struct {
 
 // New makes a client.
 func New(settings *Settings) *Client {
-	client := &Client{settings: *settings, pace: newPace(settings.Rate), hosts: map[string]*host{}, closed: map[string]string{}}
+	client := &Client{settings: *settings, pace: newPace(settings.Rate), hosts: map[string]*host{}, closed: map[string]string{}, slower: 1}
 	if client.settings.Patience == 0 {
 		client.settings.Patience = patience
 	}
@@ -130,6 +132,7 @@ func New(settings *Settings) *Client {
 		// With HTTP/2 many requests share a connection, and one that has to go back into the queue would take the others along.
 		TLSNextProto:           map[string]func(string, *tls.Conn) http.RoundTripper{},
 		MaxConnsPerHost:        settings.Parallel,
+		MaxIdleConns:           settings.Parallel,
 		MaxIdleConnsPerHost:    settings.Parallel,
 		IdleConnTimeout:        time.Minute,
 		MaxResponseHeaderBytes: headers,
@@ -174,6 +177,8 @@ func (c *Client) Get(ctx context.Context, to *address.Address, as *Visitor) (*An
 		}
 
 		wait, again := c.consider(to.Host(), answer, try)
+		c.announce()
+
 		if !again {
 			return answer, nil
 		}
@@ -193,7 +198,7 @@ func (c *Client) obey(name, machine string, answer *Answer) {
 		return
 	}
 
-	c.passOn(name, wait)
+	c.passOn(name, machine, wait)
 
 	if wait > c.settings.MaxWait {
 		c.leave(name, machine, "it asks to wait "+plain.Duration(wait)+", --max-wait is "+plain.Duration(c.settings.MaxWait))
@@ -204,21 +209,38 @@ func (c *Client) obey(name, machine string, answer *Answer) {
 	c.pace.rest(time.Now().Add(wait))
 }
 
-func (c *Client) passOn(name string, wait time.Duration) {
+func (c *Client) passOn(name, machine string, wait time.Duration) {
 	if c.told != nil {
-		c.told(name, time.Now().Add(wait))
+		c.told(name, machine, time.Now().Add(wait))
 	}
 }
 
-// Tell names the function that hears until when a host wants to be left alone, so that a later run can keep to it.
-func (c *Client) Tell(told func(host string, until time.Time)) { c.told = told }
+// Tell names the function that hears until when a host and the machine behind it want to be left alone, so that a later
+// run can keep to it.
+func (c *Client) Tell(told func(host, machine string, until time.Time)) { c.told = told }
 
-// Rest keeps to what a host asked for in an earlier run.
-func (c *Client) Rest(name string, until time.Time) {
+// Paced names the function that hears how many times slower than allowed the run goes, whenever that changes much.
+func (c *Client) Paced(paced func(slower float64)) { c.paced = paced }
+
+func (c *Client) announce() {
+	c.lock.Lock()
+	defer c.lock.Unlock()
+
+	slower := c.pace.slower()
+	if c.paced == nil || slower == c.slower || slower > 1 && slower < double*c.slower && slower*double > c.slower {
+		return
+	}
+
+	c.slower = slower
+	c.paced(slower)
+}
+
+// Rest keeps to what a host asked for in an earlier run, also under the other names of its machine.
+func (c *Client) Rest(name, machine string, until time.Time) {
 	switch wait := time.Until(until); {
 	case wait <= 0:
 	case wait > c.settings.MaxWait:
-		c.leave(name, "", "it asked an earlier run to wait, which is not over for "+plain.Duration(wait))
+		c.leave(name, machine, "it asked an earlier run to wait, which is not over for "+plain.Duration(wait))
 	default:
 		c.pace.rest(until)
 	}
@@ -289,7 +311,7 @@ func (c *Client) limited(name string, answer *Answer, try int) (again bool) {
 
 	status := strconv.Itoa(answer.Status)
 
-	c.passOn(name, wait)
+	c.passOn(name, answer.machine, wait)
 
 	if wait > c.settings.MaxWait {
 		text := "it answers " + status + " and asks to wait " + plain.Duration(wait) + ", --max-wait is " +
@@ -467,7 +489,7 @@ func (c *Client) exchange(ctx context.Context, to *address.Address, as *Visitor)
 		return answer
 	}
 
-	if err := answer.read(response, as.Whole); err != nil {
+	if err := answer.read(response); err != nil {
 		return c.explain(ctx, err)
 	}
 
@@ -485,15 +507,13 @@ func isPacking(coding string) bool {
 	})
 }
 
-// read takes the page when there is one, and the start of another file. The rest of an answer says nothing, but as long as
-// it is short it is read, so that the connection can be used again.
-//
-//nolint:revive // who wants the whole file is a fact about the visitor
-func (a *Answer) read(response *http.Response, whole bool) error {
+// read takes a page or another file, up to a limit: a file that breaks off is only noticed at its end. An answer that is
+// no page says nothing, but as long as it is short it is read, so that the connection can be used again.
+func (a *Answer) read(response *http.Response) error {
 	most := int64(leftover)
 
 	wanted := a.Status == http.StatusOK
-	if wanted && (a.Page || whole) {
+	if wanted {
 		most = Longest
 	}
 
@@ -503,6 +523,8 @@ func (a *Answer) read(response *http.Response, whole bool) error {
 	}
 
 	if !wanted {
+		a.Body = body[:min(int64(len(body)), most)]
+
 		return nil
 	}
 

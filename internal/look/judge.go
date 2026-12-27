@@ -198,8 +198,18 @@ func (j *judge) failed() {
 	}
 
 	if !j.arrives() && len(j.way.Hops) > 0 {
-		j.add(Wrong, "goes to "+j.place()+", expected "+j.wanted())
+		j.misses()
 	}
+}
+
+// misses says that the way ends at another address.
+func (j *judge) misses() {
+	kind := Wrong
+	if isSlashAway(&j.way.Place, j.want) {
+		kind = Slash
+	}
+
+	j.add(kind, "goes to "+j.place()+", expected "+j.wanted())
 }
 
 func (j *judge) arrives() bool {
@@ -208,6 +218,18 @@ func (j *judge) arrives() bool {
 
 func reaches(place *address.Address, want *sheet.Want) bool {
 	return want.Gone == 0 && (place.Key() == want.New.Key() || shares(want.Or, place))
+}
+
+// lands tells whether the page at a place is the one that the map means. A slash more or less at the end is a finding of its
+// own, and no reason to leave the page unread.
+func lands(place *address.Address, want *sheet.Want) bool {
+	return reaches(place, want) || isSlashAway(place, want)
+}
+
+func isSlashAway(place *address.Address, want *sheet.Want) bool {
+	other, possible := place.Slash()
+
+	return possible && want.Gone == 0 && (same(&other, &want.New) || shares(want.Or, &other))
 }
 
 func (j *judge) arrived() {
@@ -235,32 +257,34 @@ func hides(status int) bool {
 }
 
 func (j *judge) compare(status int) {
-	if j.arrives() {
-		if wanted := j.want.New.Fragment(); wanted != "" && j.way.Place.Fragment() != wanted {
-			j.add(Wrong, "loses the place in the page: expected #"+wanted+" at the end")
-		}
-
-		if status == http.StatusOK {
-			j.reads()
-		}
+	switch {
+	case j.arrives():
+	case len(j.way.Hops) > 0:
+		j.misses()
+	case status == http.StatusOK:
+		j.unmoved()
 
 		return
 	}
 
-	switch {
-	case len(j.way.Hops) > 0 && j.differsBySlash():
-		j.add(Slash, "goes to "+j.place()+", expected "+j.wanted())
-	case len(j.way.Hops) > 0:
-		j.add(Wrong, "goes to "+j.place()+", expected "+j.wanted())
-	case status == http.StatusOK:
-		j.unmoved()
+	if !lands(&j.way.Place, j.want) {
+		return
+	}
+
+	if wanted := j.want.New.Fragment(); wanted != "" && j.way.Place.Fragment() != wanted {
+		j.add(Wrong, "loses the place in the page: expected #"+wanted+" at the end")
+	}
+
+	if status == http.StatusOK {
+		j.reads()
 	}
 }
 
 func (j *judge) unmoved() {
 	switch end := j.way.Last.Page; {
 	case end.Block != "":
-		j.add(Blocked, "shows a page for robots or a closed site, "+j.quote(end.Block))
+		// This is no Blocked: that kind can be allowed, and nobody saw a redirect.
+		j.add(Unanswered, "shows a page for robots or a closed site, "+j.quote(end.Block))
 	case end.Refresh != nil:
 		j.add(Unmoved, "answers with a page that sends visitors on to "+j.values.Show(end.Refresh)+", which is no redirect")
 	default:
@@ -272,7 +296,12 @@ func (j *judge) reads() {
 	end := j.way.Last.Page
 
 	if end.Refresh != nil {
-		j.here(Refresh, "sends its visitors on to "+j.values.Show(end.Refresh))
+		who := "its visitors"
+		if end.NoScript {
+			who = "visitors without JavaScript"
+		}
+
+		j.here(Refresh, "sends "+who+" on to "+j.values.Show(end.Refresh))
 	}
 
 	for index := range end.Canonical {
@@ -294,15 +323,21 @@ func (j *judge) reads() {
 	j.looksLike(end)
 }
 
-// looksLike finds what is no page, although the server says so.
+// looksLike finds what is no page, although the server says so. Everything is said, because the user can allow one kind, and
+// that is no reason to be silent about the next.
 func (j *judge) looksLike(end *page.Page) {
-	switch {
-	case end.Block != "":
+	if end.Block != "" {
 		j.here(Blocked, "shows a page for robots or a closed site, "+j.quote(end.Block))
+	}
+
+	switch {
 	case end.Error != "":
 		j.here(SoftError, "answers 200 and calls itself "+j.quote(end.Error))
 	case end.Unlike:
 		j.here(SoftError, "is a web page and not the file that its name promises")
+	}
+
+	switch {
 	case end.Empty && !end.HTML:
 		j.here(Empty, "is an empty file")
 	case end.Empty:
@@ -346,12 +381,6 @@ func (j *judge) gone(status int) {
 	default:
 		j.here(Dead, "answers "+strconv.Itoa(status)+", expected "+j.wanted())
 	}
-}
-
-func (j *judge) differsBySlash() bool {
-	other, possible := j.way.Place.Slash()
-
-	return possible && j.want.Gone == 0 && same(&other, &j.want.New)
 }
 
 func same(one, other *address.Address) bool { return one.Key() == other.Key() }

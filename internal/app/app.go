@@ -94,7 +94,9 @@ func Check(ctx context.Context, input *command.Input, around *Surroundings) (rep
 		return report.Unsettled, err
 	}
 
-	watch := newProgress(around, len(turns), input.Rate)
+	watch := newProgress(around, len(turns), input)
+	client.Paced(watch.pace)
+
 	rules := &look.Rules{Redirects: input.Redirects, Values: values, Extras: input.Also}
 	survey := look.NewSurvey(follower, table.Rows)
 	survey.Ask(ctx, input.Parallel)
@@ -102,6 +104,11 @@ func Check(ctx context.Context, input *command.Input, around *Surroundings) (rep
 	results := look.Walk(ctx, follower, turns, rules, input.Parallel, watch.step)
 
 	survey.AskRobots(ctx, results, input.Parallel)
+
+	if count, _ := follower.Earlier(); count > 0 {
+		renew(ctx, follower, survey, results, rules, input.Parallel)
+	}
+
 	survey.AskAgain(ctx, input.Parallel)
 	survey.Compare(results, values)
 
@@ -114,14 +121,25 @@ func Check(ctx context.Context, input *command.Input, around *Surroundings) (rep
 	found := &report.Report{
 		Results: results, Addresses: len(table.Rows), Values: values, All: input.All, Quiet: input.Quiet, Version: around.Version,
 		Requests: client.Asked(), Left: left(table, finder), Known: missing(finder, input, turns),
-		Notes: slices.Concat(notes(table, input, values), survey.Notes(), files(results), finder.Notes(), manners(input.Also, skipped)),
+		Notes:  slices.Concat(notes(table, values), finder.Notes(), watch.notes()),
+		Limits: slices.Concat(guesses(table, input), survey.Limits(), files(results), finder.Limits(), manners(input.Also, skipped, settings.Agent)),
 	}
 
 	if book != nil {
-		found.Notes = append(found.Notes, finish(book, input.Resume, results)...)
+		found.Limits = append(found.Limits, finish(book, follower, input.Resume, results)...)
 	}
 
 	return found.Outcome(), write(found, input, around)
+}
+
+// renew asks again for what is faulty with an answer of an earlier run. A new answer can show that an old one is wrong too.
+func renew(ctx context.Context, follower *look.Follower, survey *look.Survey, results []look.Result, rules *look.Rules, parallel int) {
+	survey.Compare(results, rules.Values)
+
+	for look.Again(ctx, follower, results, rules, parallel, func() {}) > 0 {
+		survey.AskRobots(ctx, results, parallel)
+		survey.Compare(results, rules.Values)
+	}
 }
 
 func write(found *report.Report, input *command.Input, around *Surroundings) error {
@@ -284,9 +302,10 @@ func readLogins(name string, follower *look.Follower) (ask.Logins, error) {
 }
 
 // manners says in which ways nobody looked.
-func manners(also []look.Extra, skipped map[look.Extra]int) []string {
+func manners(also []look.Extra, skipped map[look.Extra]int, agent string) []string {
+	plainly := "looked at each address as the map has it, as " + agent + ", without cookies and without a language"
 	if len(also) == 0 {
-		return []string{"looked at each address as the map has it, without cookies and without a language: --also looks in other ways"}
+		return []string{plainly + ": --also looks in other ways, such as that of Googlebot"}
 	}
 
 	names := make([]string, 0, len(also))
@@ -294,7 +313,7 @@ func manners(also []look.Extra, skipped map[look.Extra]int) []string {
 		names = append(names, string(extra))
 	}
 
-	said := []string{"looked at each address as the map has it, and also: " + strings.Join(names, ", ")}
+	said := []string{plainly + ", and also: " + strings.Join(names, ", ")}
 
 	for _, extra := range also {
 		if skipped[extra] > 0 {
@@ -334,22 +353,15 @@ func files(results []look.Result) []string {
 		return nil
 	}
 
-	return []string{"read only the first 64 kB of " + plain.Count(count, "file that is", "files that are") + " no web page"}
+	return []string{plain.Count(count, "file was", "files were") + " not read to the end, but only the first 4 MB"}
 }
 
-func notes(table *sheet.Sheet, input *command.Input, values address.Values) []string {
+// guesses say what the answers are about when that is not certain, or not what the map says.
+func guesses(table *sheet.Sheet, input *command.Input) []string {
 	var said []string
 
 	if table.Guessed {
 		said = append(said, "the map is no UTF-8 and was read as Windows-1252")
-	}
-
-	if table.Repeated > 0 {
-		said = append(said, plain.Count(table.Repeated, "line says", "lines say")+" the same as an earlier one")
-	}
-
-	if len(table.Ignored) > 0 {
-		said = append(said, "columns that were not used: "+strings.Join(table.Ignored, ", "))
 	}
 
 	if len(input.Connect) > 0 {
@@ -359,6 +371,20 @@ func notes(table *sheet.Sheet, input *command.Input, values address.Values) []st
 		}
 
 		said = append(said, "looked for "+strings.Join(places, ", ")+", all other hosts at their public address")
+	}
+
+	return said
+}
+
+func notes(table *sheet.Sheet, values address.Values) []string {
+	var said []string
+
+	if table.Repeated > 0 {
+		said = append(said, plain.Count(table.Repeated, "line says", "lines say")+" the same as an earlier one")
+	}
+
+	if len(table.Ignored) > 0 {
+		said = append(said, "columns that were not used: "+strings.Join(table.Ignored, ", "))
 	}
 
 	return append(said, crowds(table, values)...)

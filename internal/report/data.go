@@ -13,6 +13,8 @@ import (
 	"github.com/umpty/redirproof/internal/plain"
 )
 
+const note = "note"
+
 type finding struct {
 	Kind    look.Kind `json:"kind"`
 	Text    string    `json:"text"`
@@ -53,6 +55,8 @@ type knownLine struct {
 type noteLine struct {
 	Type string `json:"type"`
 	Text string `json:"text"`
+	// Limit tells that the verdict holds only with this note.
+	Limit bool `json:"limit"`
 }
 
 type summaryLine struct {
@@ -101,11 +105,15 @@ func (r *Report) JSON(to io.Writer) error {
 	}
 
 	for _, left := range r.Left {
-		lines = append(lines, &noteLine{"note", "left out: " + plain.Text(left)})
+		lines = append(lines, &noteLine{note, "left out: " + plain.Text(left), true})
 	}
 
-	for _, note := range r.Notes {
-		lines = append(lines, &noteLine{"note", plain.Text(note)})
+	for _, one := range r.Notes {
+		lines = append(lines, &noteLine{note, plain.Text(one), false})
+	}
+
+	for _, limit := range r.Limits {
+		lines = append(lines, &noteLine{note, plain.Text(limit), true})
 	}
 
 	for _, line := range append(lines, r.summary()) {
@@ -241,8 +249,8 @@ func (r *Report) Remarks(to io.Writer) error {
 		text.WriteString("left out: " + plain.Text(left) + "\n")
 	}
 
-	for _, note := range r.Notes {
-		text.WriteString("note: " + plain.Text(note) + "\n")
+	for _, one := range r.notes() {
+		text.WriteString("note: " + plain.Text(one) + "\n")
 	}
 
 	if _, err := io.WriteString(to, text.String()+r.verdict()+"\n"); err != nil {

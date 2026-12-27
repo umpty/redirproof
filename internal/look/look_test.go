@@ -203,7 +203,7 @@ func TestReadsThePageAtTheEnd(t *testing.T) {
 
 	for _, test := range []trial{
 		{name: "refresh in place of a redirect", site: server{oldSite + "/a": "page <meta http-equiv=refresh content='0;url=" + goal + "'>"}, kinds: unmoved, text: "which is no redirect"},
-		{name: "old is a robot check", site: server{oldSite + "/a": "page <title>Just a moment...</title>"}, kinds: blocked, text: "Just a moment"},
+		{name: "old is a robot check", site: server{oldSite + "/a": "page <title>Just a moment...</title>"}, kinds: unanswered, text: "Just a moment"},
 		{name: "refresh to elsewhere", site: server{oldSite + "/a": "301 " + goal, goal: "page <meta http-equiv=refresh content='0;url=/c?t=s3cret'>x"}, kinds: "refresh", text: "/c?t=***"},
 		{name: "canonical", site: server{oldSite + "/a": "301 " + goal, goal: "page <link rel=canonical href=/c>x"}, kinds: "canonical", text: "calls https://new.example/c the original"},
 		{name: "noindex", site: server{oldSite + "/a": "301 " + goal, goal: "page <meta name=robots content=noindex>x"}, kinds: "noindex"},
@@ -314,6 +314,27 @@ func TestAllowsAsManyRedirectsAsAsked(t *testing.T) {
 			t.Errorf("with 2 redirects: %q: %s", kinds, text)
 		}
 	}
+}
+
+func TestTakesAnyDifferenceForAll(t *testing.T) {
+	t.Parallel()
+
+	answer := &ask.Answer{Status: http.StatusMovedPermanently, Header: http.Header{"Location": {goal}, "Vary": {"Accept-Encoding, *"}}}
+	follower := look.NewFollower([]address.Address{parse(t, oldSite), parse(t, newSite)}, nil)
+	follower.Use(fixed{answer})
+
+	from := parse(t, oldSite+"/a")
+
+	fact, err := follower.Look(t.Context(), &from, &ask.Visitor{})
+	if err != nil || strings.Join(fact.Varies, " ") != "user-agent accept-language cookie" {
+		t.Errorf("varies = %q, %v", fact.Varies, err)
+	}
+}
+
+type fixed struct{ answer *ask.Answer }
+
+func (f fixed) Get(context.Context, *address.Address, *ask.Visitor) (*ask.Answer, error) {
+	return f.answer, nil
 }
 
 func TestStopsAfterTenRedirects(t *testing.T) {

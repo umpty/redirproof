@@ -43,6 +43,7 @@ One for every address in a file of `--known` that is not in the map, the most fr
 |---|---|
 | `type` | `note` |
 | `text` | What was left out, guessed or not looked at |
+| `limit` | Whether the verdict holds only with this note. `--quiet` leaves the others out of the text |
 
 ## `summary`
 

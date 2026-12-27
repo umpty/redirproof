@@ -5,12 +5,14 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,6 +37,8 @@ type Site struct {
 	secure   *httptest.Server
 	CA       string
 	requests []Request
+	open     int
+	most     int
 	lock     sync.Mutex
 }
 
@@ -57,6 +61,7 @@ func StartHasty(tb testing.TB, handler http.HandlerFunc, after time.Duration, na
 			site.remember(scheme, request)
 			handler(writer, request)
 		}))
+		server.Config.ConnState = site.count
 		server.Config.ReadHeaderTimeout, server.Config.IdleTimeout = after, after
 
 		return server
@@ -116,6 +121,28 @@ func (s *Site) remember(scheme string, request *http.Request) {
 	})
 }
 
+func (s *Site) count(_ net.Conn, state http.ConnState) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+
+	switch state {
+	case http.StateNew:
+		s.open++
+		s.most = max(s.most, s.open)
+	case http.StateClosed, http.StateHijacked:
+		s.open--
+	case http.StateActive, http.StateIdle:
+	}
+}
+
+// MostOpen is how many connections were open at the same time.
+func (s *Site) MostOpen() int {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+
+	return s.most
+}
+
 // Requests are those that arrived until now.
 func (s *Site) Requests() []Request {
 	s.lock.Lock()
@@ -137,6 +164,24 @@ func Page(writer http.ResponseWriter, head, body string) {
 	writer.Header().Set("Content-Type", "text/html; charset=utf-8")
 	//nolint:errcheck // a client that went away is part of some tests
 	_, _ = fmt.Fprintf(writer, "<!doctype html><html><head>%s</head><body>%s</body></html>", head, body)
+}
+
+// Words are a few words that belong to one path only, as the text of a real page does.
+func Words(path string) string {
+	const letters, length = "abcdefghijklmnop", 12
+
+	sum := sha256.Sum256([]byte(path))
+
+	text := make([]byte, 0, length+1)
+	for index := range length {
+		if index == length/2 {
+			text = append(text, ' ')
+		}
+
+		text = append(text, letters[sum[index]%byte(len(letters))])
+	}
+
+	return string(text)
 }
 
 // Redirect sends the client on, with the target exactly as it is given.

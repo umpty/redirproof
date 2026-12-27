@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -79,7 +80,7 @@ func expect(t *testing.T, found *known.Finder, notes string, want ...string) {
 		t.Errorf("lost = %q, want %q", got, want)
 	}
 
-	if got := strings.Join(found.Notes(), "; "); got != notes {
+	if got := strings.Join(slices.Concat(found.Notes(), found.Limits()), "; "); got != notes {
 		t.Errorf("notes = %q, want %q", got, notes)
 	}
 }
@@ -159,7 +160,7 @@ func TestReadsAnAccessLog(t *testing.T) {
 	expect(t, found, "file: 12 known addresses, left out 2 requests answered with an error, left out 1 request answered with a redirect, "+
 		"left out 1 request with another method than GET, 2 requests with a query counted as the address without it, "+
 		"2 lines could not be read, the first is line 11",
-		"2 /d", "2 /reset/***", `1 /quote%5C%22d`, "1 /user/***", "1 /a-long-title-of-2030-for-a-page", "1 /e")
+		"2 /d", "2 /reset/***", `1 /quote%22d`, "1 /user/***", "1 /a-long-title-of-2030-for-a-page", "1 /e")
 
 	if text := fmt.Sprintf("%+v", found); strings.Contains(text, "jane") || strings.Contains(text, "s3cret") || strings.Contains(text, "192.0.2.7") {
 		t.Errorf("something about a person was kept: %s", text)
@@ -207,7 +208,9 @@ func TestRefusesFilesWithoutAddresses(t *testing.T) {
 		"": empty, "\n\n": empty, "nonsense\n": empty,
 		"<sitemapindex><sitemap><loc>https://old.example.com/s.xml</loc></sitemap></sitemapindex>": "index of sitemaps",
 		"<html><body>": "is XML, and no sitemap", "<urlset><url>": "read the sitemap", "<urlset></urlset>": empty,
-		`{"request":{"uri":"/a"}}`: "holds JSON", "\x1f\x8bnonsense": "unpack",
+		`{"request":{"uri":"/a"}}`: "holds JSON", "#Software: IIS\n#Fields: date cs-uri\n2030-01-01 /a\n": "a line of field names",
+		"Top pages,Clicks\nhttps://old.example.com/a,12\n": "is a table", "https://old.example.com/a\t12\n": "is a table",
+		"<urlset>" + strings.Repeat("<a>", 2000): "no sitemap", "\x1f\x8bnonsense": "unpack",
 	} {
 		if err := finder(t, false).Read("file", strings.NewReader(content)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("Read(%q) = %v, want %q", content, err, want)
@@ -242,4 +245,38 @@ func FuzzRead(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestReadsUTF16(t *testing.T) {
+	t.Parallel()
+
+	wide := func(text string) string {
+		var wider strings.Builder
+
+		wider.WriteString("\xff\xfe")
+
+		for _, letter := range []byte(text) {
+			wider.Write([]byte{letter, 0})
+		}
+
+		return wider.String()
+	}
+
+	expect(t, read(t, wide(site+"/a\r\n"+site+"/x\r\n")), "file: 2 known addresses", "1 /x")
+	expect(t, read(t, wide(`<?xml version="1.0" encoding="UTF-16"?><urlset><url><loc>`+site+`/x</loc></url></urlset>`)), "file: 1 known address", "1 /x")
+}
+
+func TestReadsTheEscapesOfALog(t *testing.T) {
+	t.Parallel()
+
+	content := fmt.Sprintf(line, `GET /gr\xC3\xBCn/\x22a\x22 HTTP/1.1`, "200") + fmt.Sprintf(line, `GET /a\\b HTTP/1.1`, "200")
+	expect(t, read(t, content), "file: 2 known addresses", "1 /gr%C3%BCn/%22a%22", "1 /a%5Cb")
+}
+
+func TestPassesOverRequestsForOtherHosts(t *testing.T) {
+	t.Parallel()
+
+	content := fmt.Sprintf(line, "GET http://elsewhere.example/x HTTP/1.1", "200") + fmt.Sprintf(line, "GET http://www.old.example.com/y HTTP/1.1", "200")
+	found := read(t, content)
+	expect(t, found, "file: 1 known address, left out 1 request for a host that is not in the map", "1 http://www.old.example.com/y")
 }

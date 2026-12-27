@@ -124,14 +124,14 @@ func notes(name Name) string {
 		"  temporary   has a 302, 303 or 307 on its way\n" +
 		"  robots      passes an address that robots.txt closes for Googlebot\n" +
 		"  lost        is known from a file of --known, and not in the map\n" +
-		"  refresh     ends at a page that sends its visitors on\n" +
+		"  refresh     ends at a page that sends its visitors on, also when only without JavaScript\n" +
 		"  canonical   ends at a page that calls another address the original\n" +
 		"  noindex     ends at a page that search engines are told to leave out\n" +
 		"These are doubts, and somebody has to look:\n" +
 		"  unanswered  was not seen or not understood: no answer, a login, too long, or not to be read\n" +
 		"  blocked     ends at a page for robots or a site that is closed\n" +
 		"  soft-404    ends at a page that looks like an error page, or like the start page under another name\n" +
-		"  same-page   ends at a page with the same text as another new address\n" +
+		"  same-page   ends at a page with the same text as another new address, also when numbers, dates or a list in it differ\n" +
 		"  empty       ends at a page that shows nothing without JavaScript\n" +
 		"  depends     has a redirect that says that others may be sent elsewhere, and nobody looked\n" +
 		"  spelling    is known in another spelling or with another query than the map has, and nobody looked\n" +

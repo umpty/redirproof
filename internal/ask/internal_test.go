@@ -17,7 +17,7 @@ func (p *pace) pass(ctx context.Context) error {
 			return err
 		}
 
-		if err := p.turn(ctx, brief); !errors.Is(err, errLate) {
+		if err := p.turn(ctx); !errors.Is(err, errLate) {
 			return err
 		}
 	}
@@ -83,6 +83,29 @@ func TestRestsWhenAskedTo(t *testing.T) {
 
 		if early != 2 {
 			t.Errorf("%d requests left before the end of the rest, want the 2 of before it", early)
+		}
+	})
+}
+
+func TestSendsARequestBackWhenItsTurnIsFar(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		pace := newPace(5)
+		begin := time.Now()
+
+		if err := pace.turn(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := pace.turn(t.Context()); err != nil || time.Since(begin) < time.Second/5 {
+			t.Errorf("a short wait ended after %v with %v", time.Since(begin), err)
+		}
+
+		pace.rest(time.Now().Add(time.Minute))
+
+		if err := pace.turn(t.Context()); !errors.Is(err, errLate) || time.Since(begin) > time.Second {
+			t.Errorf("a long wait ended after %v with %v, want %v at once", time.Since(begin), err, errLate)
 		}
 	})
 }

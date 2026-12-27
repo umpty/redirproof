@@ -90,7 +90,18 @@ func (s server) other(to *address.Address) (said string, known bool) {
 		plain = err.Error()
 	}
 
-	return strings.NewReplacer("{path}", to.Path(), "{random}", rand.Text(), "{plain}", plain).Replace(said), known
+	return strings.NewReplacer("{path}", to.Path(), "{random}", letters(rand.Text()), "{plain}", plain).Replace(said), known
+}
+
+// letters is a word without digits, because those are left out when pages are compared.
+func letters(word string) string {
+	return strings.Map(func(letter rune) rune {
+		if letter >= '0' && letter <= '9' {
+			return letter - '0' + 'a'
+		}
+
+		return letter
+	}, word)
 }
 
 func parse(t *testing.T, text string) address.Address {

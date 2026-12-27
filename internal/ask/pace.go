@@ -18,6 +18,9 @@ const (
 	double = 2
 	// crawl is the slowest pace for a server that keeps refusing, however fast the user allows.
 	crawl = 2 * time.Second
+	// brief is how long a request waits for its turn on an open connection. For longer it goes back into the queue, because
+	// servers close a connection on which nothing happens.
+	brief = time.Second
 )
 
 var errLate = errors.New("it is not the turn of this request yet")
@@ -84,15 +87,15 @@ func (p *pace) resting() bool {
 	return p.held.After(time.Now())
 }
 
-// turn waits a short time for the moment to send, or says that it takes longer than patience.
-func (p *pace) turn(ctx context.Context, patience time.Duration) error {
+// turn waits a short time for the moment to send, or says that it takes longer.
+func (p *pace) turn(ctx context.Context) error {
 	for {
 		left := p.take()
 
 		switch {
 		case left <= 0:
 			return nil
-		case left > patience:
+		case left > brief:
 			return errLate
 		}
 

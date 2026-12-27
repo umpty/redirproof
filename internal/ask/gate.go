@@ -8,10 +8,6 @@ import (
 	"time"
 )
 
-// brief is how long a request waits for its turn on an open connection. For longer it goes back into the queue, because
-// servers close a connection on which nothing happens.
-const brief = time.Second
-
 var errSlow = errors.New("no answer in time")
 
 type leftError struct{ reason string }
@@ -35,7 +31,7 @@ func (g *gate) open(ctx context.Context) (context.Context, context.CancelFunc) {
 	pass := func(connection httptrace.GotConnInfo) {
 		g.machine = machineOf(connection.Conn)
 
-		err := g.client.pace.turn(ctx, brief)
+		err := g.client.pace.turn(ctx)
 		if reason := g.client.reason(g.name, g.machine); reason != "" {
 			err = &leftError{reason}
 		}

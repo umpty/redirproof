@@ -4,8 +4,6 @@
 
 Tests after a website move whether every old address leads straight to the right new one.
 
-Not released yet.
-
 ## Install and update
 
 Linux and macOS:

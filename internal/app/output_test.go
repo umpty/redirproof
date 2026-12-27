@@ -42,15 +42,15 @@ func TestWritesJSONForPrograms(t *testing.T) {
 
 	lines := strings.Split(strings.TrimSpace(got.output), "\n")
 	want := []string{
-		`{"type":"address","old":"http://old.example.com/a","as":"","expected":"https://new.example.com/new/a","result":"ok",` +
-			`"end":"https://new.example.com/new/a","hops":[{"from":"http://old.example.com/a","to":"https://new.example.com/new/a","status":301}],` +
+		`{"type":"address","old":"http://old.example.test/a","as":"","expected":"https://new.example.test/new/a","result":"ok",` +
+			`"end":"https://new.example.test/new/a","hops":[{"from":"http://old.example.test/a","to":"https://new.example.test/new/a","status":301}],` +
 			`"findings":[],"allowed":[],"line":1,"status":200}`,
-		`{"type":"address","old":"http://old.example.com/home","as":"","expected":"https://new.example.com/new/home","result":"faulty",` +
-			`"end":"https://new.example.com/?s=***","hops":[{"from":"http://old.example.com/home","to":"https://new.example.com/?s=***","status":302}],` +
-			`"findings":[{"kind":"wrong","text":"goes to https://new.example.com/?s=***, expected https://new.example.com/new/home","certain":true},` +
+		`{"type":"address","old":"http://old.example.test/home","as":"","expected":"https://new.example.test/new/home","result":"faulty",` +
+			`"end":"https://new.example.test/?s=***","hops":[{"from":"http://old.example.test/home","to":"https://new.example.test/?s=***","status":302}],` +
+			`"findings":[{"kind":"wrong","text":"goes to https://new.example.test/?s=***, expected https://new.example.test/new/home","certain":true},` +
 			`{"kind":"temporary","text":"answers 302, expected 301 or 308","certain":true}],"allowed":[],"line":2,"status":200}`,
-		`{"type":"address","old":"http://old.example.com/blocked","as":"","expected":"410","result":"unsettled",` +
-			`"end":"http://old.example.com/blocked","hops":[],` +
+		`{"type":"address","old":"http://old.example.test/blocked","as":"","expected":"410","result":"unsettled",` +
+			`"end":"http://old.example.test/blocked","hops":[],` +
 			`"findings":[{"kind":"unanswered","text":"answers 403, so the page was not seen","certain":false}],"allowed":[],"line":3,"status":403}`,
 	}
 
@@ -60,7 +60,7 @@ func TestWritesJSONForPrograms(t *testing.T) {
 		}
 	}
 
-	if !strings.HasPrefix(lines[3], `{"type":"known","address":"http://old.example.com/lost","file":"`) ||
+	if !strings.HasPrefix(lines[3], `{"type":"known","address":"http://old.example.test/lost","file":"`) ||
 		!strings.HasSuffix(lines[3], ` 2 times","count":2,"certain":true,"allowed":false}`) {
 		t.Errorf("line 4 = %s", lines[3])
 	}
@@ -100,15 +100,15 @@ func TestWritesATable(t *testing.T) {
 
 	want := [][]string{
 		{"line", "old", "as", "expected", "result", "kind", "reason", "end", "status", "redirects"},
-		{"1", "http://old.example.com/a", "", "https://new.example.com/new/a", "ok", "", "", "https://new.example.com/new/a", "200", "1"},
+		{"1", "http://old.example.test/a", "", "https://new.example.test/new/a", "ok", "", "", "https://new.example.test/new/a", "200", "1"},
 		{
-			"2", "http://old.example.com/home", "", "https://new.example.com/new/home", "faulty", "wrong",
-			"goes to https://new.example.com/?s=***, expected https://new.example.com/new/home; answers 302, expected 301 or 308",
-			"https://new.example.com/?s=***", "200", "1",
+			"2", "http://old.example.test/home", "", "https://new.example.test/new/home", "faulty", "wrong",
+			"goes to https://new.example.test/?s=***, expected https://new.example.test/new/home; answers 302, expected 301 or 308",
+			"https://new.example.test/?s=***", "200", "1",
 		},
 		{
-			"3", "http://old.example.com/blocked", "", "410", "unsettled", "unanswered", "answers 403, so the page was not seen",
-			"http://old.example.com/blocked", "403", "0",
+			"3", "http://old.example.test/blocked", "", "410", "unsettled", "unanswered", "answers 403, so the page was not seen",
+			"http://old.example.test/blocked", "403", "0",
 		},
 	}
 	if !reflect.DeepEqual(rows[:4], want) || rows[4][5] != "lost" {

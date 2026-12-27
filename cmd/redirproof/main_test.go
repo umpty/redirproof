@@ -23,8 +23,8 @@ import (
 var coverage sync.Mutex
 
 const (
-	oldHost = "old.example.com"
-	newHost = "new.example.com"
+	oldHost = "old.example.test"
+	newHost = "new.example.test"
 	checks  = "check"
 	windows = "windows"
 )

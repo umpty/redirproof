@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	name     = "www.example.com"
+	name     = "www.example.test"
 	patience = 20 * time.Millisecond
 )
 
@@ -247,7 +247,7 @@ func TestExplainsWhatWentWrong(t *testing.T) {
 		default:
 			hijack(t, writer, strings.TrimPrefix(request.URL.Path, "/"))
 		}
-	}, "other.example.com")
+	}, "other.example.test")
 
 	for _, test := range []struct {
 		target string
@@ -323,13 +323,13 @@ func TestSaysWhenNobodyListens(t *testing.T) {
 	site := fake.Start(t, nil, name)
 	chosen := settings(t, site)
 
-	rule, err := ask.ParseConnect("gone.example.com=" + where)
+	rule, err := ask.ParseConnect("gone.example.test=" + where)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	chosen.Connect = append(chosen.Connect, rule)
-	fails(t, get(t, open(t, chosen), "http://gone.example.com/"), ask.Silent, "no connection: ")
+	fails(t, get(t, open(t, chosen), "http://gone.example.test/"), ask.Silent, "no connection: ")
 }
 
 func TestReadsOnlyTheBeginningOfAHugePage(t *testing.T) {

@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	oldHost  = "old.example.com"
-	newHost  = "new.example.com"
+	oldHost  = "old.example.test"
+	newHost  = "new.example.test"
 	checks   = "check"
 	parallel = "--parallel"
 	trust    = "--ca"
@@ -140,9 +140,9 @@ func TestShowsWhatIsWrong(t *testing.T) {
 	}, "/a,/new/a\n/home,/new/home\n/temporary,/new/temporary\n/blocked,/new/blocked\n")
 
 	has(t, got, report.Faulty,
-		"ok                1\nwrong             1\n  line 2     http://old.example.com/home goes to https://new.example.com/, expected https://new.example.com/new/home\n",
-		"temporary         1\n  line 3     http://old.example.com/temporary answers 302, expected 301 or 308\n",
-		"unanswered        1\n  line 4     http://old.example.com/blocked answers 403, so the page was not seen\n",
+		"ok                1\nwrong             1\n  line 2     http://old.example.test/home goes to https://new.example.test/, expected https://new.example.test/new/home\n",
+		"temporary         1\n  line 3     http://old.example.test/temporary answers 302, expected 301 or 308\n",
+		"unanswered        1\n  line 4     http://old.example.test/blocked answers 403, so the page was not seen\n",
 		"2 of 4 addresses are not right, 1 of 4 addresses could not be judged\n")
 }
 
@@ -197,7 +197,7 @@ func TestPrintsTenOfAKindOrAll(t *testing.T) {
 	}
 
 	short := check(t, moved, table.String())
-	has(t, short, report.Faulty, "wrong            25\n", "  and 15 more, --all prints them\n", "note: 25 old addresses lead to https://new.example.com/elsewhere\n",
+	has(t, short, report.Faulty, "wrong            25\n", "  and 15 more, --all prints them\n", "note: 25 old addresses lead to https://new.example.test/elsewhere\n",
 		"25 of 25 addresses are not right\n")
 
 	if count := strings.Count(short.output, "  line "); count != 10 {
@@ -228,13 +228,13 @@ func TestHidesSecretsAndEscapeCodes(t *testing.T) {
 	}
 
 	got := check(t, secret, "/a?id=9,/new/a\n", "--verbose")
-	has(t, got, report.Faulty, "goes to https://new.example.com/login%E2%80%AE?id=9&token=***#***, expected")
+	has(t, got, report.Faulty, "goes to https://new.example.test/login%E2%80%AE?id=9&token=***#***, expected")
 
 	if strings.Contains(got.output+got.errors, "hunter2") {
 		t.Errorf("a secret came out:\n%s%s", got.output, got.errors)
 	}
 
-	if !strings.Contains(got.errors, "Z GET http://old.example.com/a?id=9 301\n") {
+	if !strings.Contains(got.errors, "Z GET http://old.example.test/a?id=9 301\n") {
 		t.Errorf("log = %q", got.errors)
 	}
 
@@ -292,7 +292,7 @@ func TestRefusesWhatItCannotUse(t *testing.T) {
 		want      string
 	}{
 		{[]string{filepath.Join(directory, "missing.csv")}, "missing.csv"},
-		{[]string{"-", "--connect", "odl.example.com=127.0.0.1"}, "odl.example.com is not in the map"},
+		{[]string{"-", "--connect", "odl.example.test=127.0.0.1"}, "odl.example.test is not in the map"},
 		{[]string{"-", trust, noCertificate}, "holds no certificate"},
 		{[]string{"-", trust, filepath.Join(directory, "missing.pem")}, "missing.pem"},
 	} {
@@ -301,7 +301,7 @@ func TestRefusesWhatItCannotUse(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		_, err = app.Check(t.Context(), input, &app.Surroundings{Input: strings.NewReader("https://old.example.com/a,https://new.example.com/a\n")})
+		_, err = app.Check(t.Context(), input, &app.Surroundings{Input: strings.NewReader("https://old.example.test/a,https://new.example.test/a\n")})
 		if !errors.Is(err, app.ErrInput) || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("Check(%q) = %v, want %q", test.arguments, err, test.want)
 		}

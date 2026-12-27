@@ -157,8 +157,8 @@ func TestKnowsErrorPagesAndRobotChecks(t *testing.T) {
 	for title, want := range map[string]string{
 		"404": missing, "Erreur 404": missing, "Error 404": missing, "404 - Shop": missing, "Page not found | Shop": missing, "Seite nicht gefunden": missing,
 		"Pagina niet gevonden": missing, "Page introuvable": missing, "P\u00e1gina no encontrada": missing, "This product is no longer available": missing,
-		"Just a moment...": blocked, "Attention Required! | Cloudflare": blocked, "Access Denied": blocked, "Site under maintenance": blocked,
-		"Peugeot 404 Coup\u00e9": "", "Lost and found": "", "Room 410": "", "Captain Hook": "", "Rate limits | API docs": "", "Add a CAPTCHA to a form": "", "Access denied errors explained": "", "Maintenance of bikes": "", "": "",
+		"Just a moment...": blocked, "Attention Required! | Cloudflare": blocked, "Access Denied": blocked, "Site under maintenance": blocked, "Shop - Access Denied": blocked, "Shop | Under maintenance": blocked, "Shop \u00bb Service Unavailable": blocked,
+		"Peugeot 404 Coup\u00e9": "", "Lost and found": "", "Room 410": "", "Captain Hook": "", "Rate limits | API docs": "", "Add a CAPTCHA to a form": "", "Access denied errors explained": "", "Maintenance | Bikes": "", "Shop - Captchas compared": "", "": "",
 	} {
 		for _, got := range []*page.Page{read(t, head("<title>"+title+"</title>")), read(t, "<h1><b>"+title+"</b></h1><p>x")} {
 			found := ""

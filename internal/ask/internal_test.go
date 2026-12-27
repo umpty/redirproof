@@ -2,12 +2,26 @@ package ask
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/netip"
 	"testing"
 	"testing/synctest"
 	"time"
 )
+
+// pass goes through both points.
+func (p *pace) pass(ctx context.Context) error {
+	for {
+		if err := p.queue(ctx); err != nil {
+			return err
+		}
+
+		if err := p.turn(ctx, brief); !errors.Is(err, errLate) {
+			return err
+		}
+	}
+}
 
 func TestSpacesRequests(t *testing.T) {
 	t.Parallel()
@@ -19,7 +33,7 @@ func TestSpacesRequests(t *testing.T) {
 		for range 4 {
 			go func() {
 				for range 25 {
-					if pace.wait(t.Context()) == nil {
+					if pace.pass(t.Context()) == nil {
 						moments <- time.Now()
 					}
 				}
@@ -49,7 +63,7 @@ func TestRestsWhenAskedTo(t *testing.T) {
 
 		for range 8 {
 			go func() {
-				if pace.wait(t.Context()) == nil {
+				if pace.pass(t.Context()) == nil {
 					left <- time.Since(begin)
 				}
 			}()
@@ -114,13 +128,13 @@ func TestStopsWaiting(t *testing.T) {
 	pace := newPace(0.01)
 	ctx, cancel := context.WithCancel(t.Context())
 
-	if err := pace.wait(ctx); err != nil {
+	if err := pace.pass(ctx); err != nil {
 		t.Fatal(err)
 	}
 
 	cancel()
 
-	if err := pace.wait(ctx); err == nil {
+	if err := pace.pass(ctx); err == nil {
 		t.Error("a stopped run still waits for its turn")
 	}
 }

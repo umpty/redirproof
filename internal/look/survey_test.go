@@ -138,7 +138,7 @@ func TestSeesOnePageUnderManyAddresses(t *testing.T) {
 func TestDoubtsAPageWhenTheErrorPageCannotBeSeen(t *testing.T) {
 	t.Parallel()
 
-	for _, answer := range []string{"fail limited", "401", "500", "503"} {
+	for _, answer := range []string{"fail limited", "401", "502", "503"} {
 		site := wild(answer)
 		site[products+"1"] = "page <h1>Red shoe</h1>"
 
@@ -207,6 +207,33 @@ func TestLetsAListBeWithoutItsQuery(t *testing.T) {
 
 	kinds, _, _ = survey(t, site, newSite+"/shoes?page=9")
 	expectKinds(t, kinds, softError)
+}
+
+func TestKnowsTheErrorPageOfAScript(t *testing.T) {
+	t.Parallel()
+
+	const script = newSite + "/product.php"
+
+	site := wild("404")
+	site["query"] = "page <title>Shop</title><h1>Sorry</h1>Try {random}"
+	site[script+"?id=1"] = "page <title>Shop</title><h1>Red shoe</h1>"
+
+	kinds, _, _ := survey(t, site, script+"?id=1", script+"?id=2")
+	expectKinds(t, kinds, "", softError)
+}
+
+func TestKeepsTheTroubleOfAScriptToItself(t *testing.T) {
+	t.Parallel()
+
+	for answer, want := range map[string]string{"500": "", "503": unanswered, "401": unanswered} {
+		site := wild("404")
+		site["query"] = answer
+		site[newSite+"/a"] = "page <h1>A</h1>"
+		site[newSite+"/item?id=1"] = "page <h1>B</h1>"
+
+		kinds, _, _ := survey(t, site, newSite+"/a", newSite+"/item?id=1")
+		expectKinds(t, kinds, "", want)
+	}
 }
 
 func TestKnowsAnErrorThatRepeatsTheAddress(t *testing.T) {

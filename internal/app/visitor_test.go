@@ -85,6 +85,26 @@ func TestAcceptsAQueryThatComesAlong(t *testing.T) {
 	has(t, check(t, along, tableA, "--also", "query", "--allow", "soft-404"), report.Right, "all 2 looks at 1 address lead straight")
 }
 
+func TestLetsATrialQueryBe(t *testing.T) {
+	t.Parallel()
+
+	shop := func(writer http.ResponseWriter, request *http.Request) {
+		switch {
+		case request.Host == oldHost:
+			fake.Redirect(writer, http.StatusMovedPermanently, "https://"+newHost+request.RequestURI)
+		case request.URL.Path == "/", request.URL.Path == "/shoes":
+			fake.Page(writer, "<title>Shop "+request.URL.Path+"</title>", "Red and blue in "+request.URL.Path+request.URL.Query().Get("page"))
+		default:
+			writer.WriteHeader(http.StatusNotFound)
+		}
+	}
+
+	has(t, check(t, shop, "/,/\n/shoes,/shoes\n/shoes?page=2,/shoes?page=2\n", "--also", "query", "--allow", "soft-404"), report.Right)
+
+	got := check(t, shop, "/,/\n/shoes,/shoes\n", "--also", "query")
+	has(t, got, report.Right, "all 4 looks at 2 addresses lead straight")
+}
+
 func TestFollowsACircleThatOnlyACookieBreaks(t *testing.T) {
 	t.Parallel()
 

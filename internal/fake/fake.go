@@ -42,21 +42,30 @@ type Site struct {
 func Start(tb testing.TB, handler http.HandlerFunc, names ...string) *Site {
 	tb.Helper()
 
+	return StartHasty(tb, handler, 0, names...)
+}
+
+// StartHasty starts a server that closes a connection on which nothing arrives for a while, as many do.
+func StartHasty(tb testing.TB, handler http.HandlerFunc, after time.Duration, names ...string) *Site {
+	tb.Helper()
+
 	site := &Site{CA: filepath.Join(tb.TempDir(), "ca.pem")}
 	certificate := site.certify(tb, names)
 
 	listen := func(scheme string) *httptest.Server {
-		return httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		server := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 			site.remember(scheme, request)
 			handler(writer, request)
 		}))
+		server.Config.ReadHeaderTimeout, server.Config.IdleTimeout = after, after
+
+		return server
 	}
 
 	site.plain = listen("http")
 	site.plain.Start()
 
 	site.secure = listen("https")
-	site.secure.EnableHTTP2 = true
 	site.secure.TLS = &tls.Config{Certificates: []tls.Certificate{*certificate}, MinVersion: tls.VersionTLS12}
 	site.secure.StartTLS()
 

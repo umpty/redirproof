@@ -45,6 +45,8 @@ type stand struct {
 	page *page.Page
 	// path is the path that it stands for when only the query was wrong. Such a page says nothing about other paths.
 	path string
+	// base is the page of that path without a query, or nothing.
+	base *page.Page
 }
 
 // NewSurvey plans one address that does not exist beside the new addresses in each part of each host.
@@ -182,6 +184,11 @@ func spread(ctx context.Context, probes []address.Address, parallel int, each fu
 func (s *Survey) try(ctx context.Context, probe *address.Address) {
 	fact, err := s.follow.Look(ctx, probe, &ask.Visitor{})
 
+	one := stand{}
+	if err == nil && fact.Page != nil {
+		one = s.compared(ctx, probe, fact.Page)
+	}
+
 	s.lock.Lock()
 	defer s.lock.Unlock()
 
@@ -189,19 +196,40 @@ func (s *Survey) try(ctx context.Context, probe *address.Address) {
 	case err != nil:
 		s.failed[probe.Origin()] = "the run was stopped"
 	case fact.Failure != nil:
-		s.failed[probe.Origin()] = fact.Failure.Text
+		s.failed[scope(probe)] = fact.Failure.Text
 	case fact.Status == http.StatusForbidden:
 		s.barred[probe.Origin()] = true
-	case hides(fact.Status), fact.Status >= http.StatusInternalServerError:
-		s.failed[probe.Origin()] = "it answers " + strconv.Itoa(fact.Status)
+	case hides(fact.Status), fact.Status == http.StatusBadGateway, fact.Status == http.StatusGatewayTimeout:
+		s.failed[scope(probe)] = "it answers " + strconv.Itoa(fact.Status)
 	case fact.Page != nil:
-		one := stand{page: fact.Page}
-		if _, asks := probe.Query(); asks {
-			one.path = probe.Path()
-		}
-
 		s.missing[probe.Origin()] = append(s.missing[probe.Origin()], one)
 	}
+}
+
+// scope is what an answer for an address that does not exist says something about: the site, or one script on it.
+func scope(probe *address.Address) string {
+	if _, asks := probe.Query(); asks {
+		return partOf(probe)
+	}
+
+	return probe.Origin()
+}
+
+// compared looks at the same path without its query too, to know whether that changes anything.
+func (s *Survey) compared(ctx context.Context, probe *address.Address, found *page.Page) stand {
+	one := stand{page: found}
+	if _, asks := probe.Query(); !asks {
+		return one
+	}
+
+	one.path = probe.Path()
+	bare := probe.ReplaceQuery("")
+
+	if fact, err := s.follow.Look(ctx, &bare, &ask.Visitor{}); err == nil {
+		one.base = fact.Page
+	}
+
+	return one
 }
 
 // Notes says where nobody looked.
@@ -252,18 +280,21 @@ func (s *Survey) Compare(results []Result, values address.Values) {
 }
 
 func (s *Survey) doubt(result *Result, same map[string]*address.Address, values address.Values) {
-	place := &result.Way.Place
-	shown := values.Show(place)
+	shown := values.Show(&result.Way.Place)
+	// With --also query the place can have a query that is only a trial.
+	at := &result.Row.Want.New
 
-	if reason, failed := s.failed[place.Origin()]; failed {
-		result.add(Unanswered, shown, "cannot be told from an error page: it could not be seen how the site answers for an address that does not exist: "+reason)
+	for _, part := range slices.Compact([]string{at.Origin(), scope(at)}) {
+		if reason, failed := s.failed[part]; failed {
+			result.add(Unanswered, shown, "cannot be told from an error page: it could not be seen how the site answers for an address that does not exist: "+reason)
+		}
 	}
 
-	if s.isMissing(place, result.Way.Last.Page) {
+	if s.isMissing(at, result.Way.Last.Page) {
 		result.add(SoftError, shown, "shows the same page as an address that does not exist")
 	}
 
-	if s.isStart(place, result.Way.Last.Page) {
+	if s.isStart(at, result.Way.Last.Page) {
 		result.add(SoftError, shown, "shows the start page")
 	}
 
@@ -295,11 +326,18 @@ func (s *Survey) isMissing(at *address.Address, one *page.Page) bool {
 
 	return slices.ContainsFunc(s.missing[at.Origin()], func(missing stand) bool {
 		if missing.path != "" {
-			return asks && missing.path == at.Path() && missing.page.Shape == one.Shape
+			return asks && missing.path == at.Path() && missing.isLike(one)
 		}
 
 		return one.HTML == missing.page.HTML && (missing.page.Shape == one.Shape || sameHead(missing.page, one))
 	})
+}
+
+// isLike compares with the page for a query that means nothing. When that is the page without any query, the script passes
+// over what it does not know, as a list does with a page number, and then its title says nothing.
+func (s *stand) isLike(one *page.Page) bool {
+	return s.page.Shape == one.Shape ||
+		s.page.HTML && one.HTML && sameHead(s.page, one) && (s.base == nil || s.base.Shape != s.page.Shape)
 }
 
 // sameHead knows an error page by its title and its headline, also when the rest is new each time.

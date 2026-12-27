@@ -114,7 +114,7 @@ func Read(source *Source) *Page {
 		return reader.page
 	}
 
-	reader.page.Unlike = source.Header.Get("Content-Type") != "" && PromisesFile(source.At.Path())
+	reader.page.Unlike = source.Header.Get("Content-Type") != "" && promisesFile(source.At.Path())
 
 	if root := parse(source); root != nil {
 		reader.walk(root)
@@ -148,13 +148,13 @@ func parse(source *Source) *html.Node {
 	return root
 }
 
-// PromisesFile tells whether the name in a path is that of a document, a picture or a sound. Names such as vue.js and
+// promisesFile tells whether the name in a path is that of a document, a picture or a sound. Names such as vue.js and
 // File:Logo.png are also those of pages.
-func PromisesFile(at string) bool {
+func promisesFile(at string) bool {
 	name := path.Base(at)
 
 	return !strings.Contains(name, ":") && slices.Contains([]string{
-		".pdf", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".zip", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".mp3", ".mp4", ".csv",
+		".pdf", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".zip", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".mp3", ".mp4", ".csv", ".xml",
 	}, strings.ToLower(path.Ext(name)))
 }
 

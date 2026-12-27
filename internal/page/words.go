@@ -36,16 +36,19 @@ func saysNumber(title, number string, own map[string]bool) bool {
 func saysBlocked(title string) bool {
 	title = strings.ToLower(title)
 
-	whole := title
-	for _, end := range []string{" | ", " - ", " \u2013 ", " \u2014 ", ": "} {
-		whole, _, _ = strings.Cut(whole, end)
+	parts := []string{title}
+	for _, between := range []string{" | ", " - ", " \u2013 ", " \u2014 ", " \u00bb ", " \u00b7 ", " \u2022 ", ": "} {
+		parts = strings.Split(strings.Join(parts, "\n"), between)
+		parts = strings.Split(strings.Join(parts, "\n"), "\n")
 	}
 
-	return slices.Contains([]string{
-		"just a moment", "attention required", "access denied", "access forbidden", "forbidden", "blocked", "request blocked", "captcha",
-		"security check", "too many requests", "429 too many requests", "rate limit exceeded", "service unavailable",
-		"503 service unavailable", "maintenance", "under maintenance", "site under maintenance", "maintenance mode", "robot check",
-	}, strings.Trim(whole, " .!\u2026")) || containsAny(title, []string{
+	return slices.ContainsFunc(parts, func(part string) bool {
+		return slices.Contains([]string{
+			"just a moment", "attention required", "access denied", "access forbidden", "403 forbidden", "request blocked", "captcha",
+			"security check", "too many requests", "429 too many requests", "rate limit exceeded", "service unavailable",
+			"503 service unavailable", "under maintenance", "site under maintenance", "maintenance mode", "robot check",
+		}, strings.Trim(part, " .!\u2026"))
+	}) || containsAny(title, []string{
 		"access to this page has been denied", "are you a robot", "are you human", "human verification", "verify you are human", "bot verification",
 		"pardon our interruption", "checking your browser", "ddos-guard", "temporarily unavailable", "is under maintenance",
 	})

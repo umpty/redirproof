@@ -8,6 +8,10 @@ import (
 	"time"
 )
 
+// brief is how long a request waits for its turn on an open connection. For longer it goes back into the queue, because
+// servers close a connection on which nothing happens.
+const brief = time.Second
+
 var errSlow = errors.New("no answer in time")
 
 type leftError struct{ reason string }
@@ -23,31 +27,29 @@ type gate struct {
 	machine string
 }
 
-// open gives the context for one exchange. The time for an answer runs only while nothing waits at the gate.
+// open gives the context for one exchange.
 func (g *gate) open(ctx context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	timer := time.AfterFunc(g.client.settings.Timeout, func() { cancel(errSlow) })
 
 	pass := func(connection httptrace.GotConnInfo) {
-		timer.Stop()
-
 		g.machine = machineOf(connection.Conn)
 
-		err := g.client.pace.wait(ctx)
-		if reason := g.client.reason(g.name, g.machine); err == nil && reason != "" {
+		err := g.client.pace.turn(ctx, brief)
+		if reason := g.client.reason(g.name, g.machine); reason != "" {
 			err = &leftError{reason}
 		}
 
 		if err != nil {
 			cancel(err)
-			// The library can still write now. Over a closed connection nothing arrives.
+			// The library can still write now. Over a closed connection nothing arrives. Each request has a connection
+			// of its own, so no other one suffers.
 			_ = connection.Conn.Close() //nolint:errcheck // it is gone either way
 
 			return
 		}
 
 		g.client.count()
-		timer.Reset(g.client.settings.Timeout)
 	}
 
 	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: pass}), func() {
